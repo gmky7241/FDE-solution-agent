@@ -53,7 +53,10 @@ def test_reconciliation_sql_covers_profile_and_demo_customers():
     for unique_id in DEMO_CUSTOMERS.values():
         assert unique_id in sql
     assert "EXCESS_DUPLICATE_REVIEW_ROWS" in sql
+    assert "SUM(REVIEW_ID_COUNT) - COUNT(*)" in sql
     assert "DISTINCT_REPEATED_REVIEW_IDS" in sql
+    validator = (ROOT / "scripts" / "validate_retail_tables.py").read_text(encoding="utf-8")
+    assert "SUM(REVIEW_ID_COUNT) - COUNT(*)" in validator
     assert "CORE" in sql
 
 

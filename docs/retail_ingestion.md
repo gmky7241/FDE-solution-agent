@@ -1,6 +1,6 @@
 # Retail ingestion runbook
 
-Status: prepared for candidate review. These steps have not been executed in Snowflake.
+Status: first load executed with `servicing_setup`. Published retail tables and views reconciled against the verified local Olist profile.
 
 Milestone 3 loads the verified local Olist files into isolated `RAW_RETAIL` tables and `RETAIL` views. Telecom `CORE`, `SEARCH`, and `APP` objects stay in place. The running Streamlit app remains the telecom baseline.
 

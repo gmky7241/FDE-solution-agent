@@ -4,7 +4,7 @@ Local proof of concept for enterprise retail customer servicing. The approved do
 
 The active requirements are in [docs/requirements.md](docs/requirements.md) (v2.0). The approved architecture direction is [docs/Retail_Servicing_Agent_Cursor.md](docs/Retail_Servicing_Agent_Cursor.md). Telecom requirements v1.0 are archived in [docs/requirements_telecom_v1.md](docs/requirements_telecom_v1.md).
 
-The current running application is still the telecom baseline. Retail requirements are active; Olist is not loaded into Snowflake yet, and the Python tools still read telecom tables. Telecom objects are kept for rollback.
+The current running application is still the telecom baseline. Retail requirements are active. Olist is loaded into isolated `RAW_RETAIL` tables and `RETAIL` views. Python tools still read telecom tables. Telecom objects are kept for rollback.
 
 The stack is Python 3.13, Snowflake SQL, Cortex AI, Cortex Search, and Streamlit. Customer authorization is enforced in Python, outside the model.
 
@@ -89,7 +89,7 @@ Existing telecom SQL, kept for rollback:
 
 Do not rerun the telecom data-foundation script against a live demo unless you intend to replace the synthetic telecom rows.
 
-Retail ingestion SQL and scripts are prepared for review in [docs/retail_ingestion.md](docs/retail_ingestion.md). They have not been executed. Use the reviewed `servicing_setup` connection, not `servicing_app` and not Cursor MCP.
+Retail ingestion is documented in [docs/retail_ingestion.md](docs/retail_ingestion.md). The first load was executed with `servicing_setup`. Use that reviewed setup connection for any later retail load, not `servicing_app` and not Cursor MCP.
 
 Prepare and validate the verified local Olist files. Do not download a replacement dataset.
 
@@ -176,9 +176,9 @@ Not created yet, because they have no working retail functionality:
 
 ## Current limitations
 
-- The running app and Snowflake data are still telecom.
+- The running app still uses telecom tools. Retail Snowflake tables and views are loaded.
 - Cursor MCP is still `ACCOUNTADMIN` until a restricted PAT is created by the candidate.
 - Duplicate escalation prevention is select-then-insert, so a concurrent race remains possible.
 - The candidate gold-set evaluation file is not authored yet.
-- Retail ingestion SQL is prepared but not executed. Order tools, synthetic retail support data, and retail Search are not implemented.
+- Order tools, synthetic retail support data, and retail Search are not implemented.
 - Salesforce, Agentforce, Agent Script, Service Cloud, and Data 360 remain proposed production options.

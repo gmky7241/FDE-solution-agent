@@ -129,7 +129,7 @@ def validate_retail_tables(cur: Any, suffix: str = "") -> dict[str, Any]:
         cur,
         f"""
         SELECT
-          COUNT(*) - COUNT(DISTINCT REVIEW_ID),
+          SUM(REVIEW_ID_COUNT) - COUNT(*),
           COUNT(DISTINCT IFF(REVIEW_ID_COUNT > 1, REVIEW_ID, NULL))
         FROM (
           SELECT REVIEW_ID, COUNT(*) AS REVIEW_ID_COUNT
