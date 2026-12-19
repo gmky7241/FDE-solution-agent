@@ -1,0 +1,81 @@
+from datetime import datetime
+
+from servicing_agent.models.retail import RetailSession
+from servicing_agent.tools.replay import (
+    chronology_flags,
+    delivery_delay_days,
+    overdue_days,
+    review_content_visible,
+    visible_progress,
+)
+from servicing_agent.tools.retail import _visible_order_row
+
+B_ORDER = {
+    "order_id": "a3ba21f961c9d61f7502766974371616",
+    "customer_unique_id": "7c9413ff10fed052fb495b0ad0cec637",
+    "customer_city": "goianira",
+    "customer_state": "GO",
+    "order_purchase_timestamp": datetime(2018, 3, 4, 8, 56, 57),
+    "order_approved_at": datetime(2018, 3, 4, 9, 9, 52),
+    "order_delivered_carrier_date": datetime(2018, 3, 7, 20, 35, 21),
+    "order_delivered_customer_date": datetime(2018, 4, 17, 21, 34, 51),
+    "order_estimated_delivery_date": datetime(2018, 3, 27, 0, 0, 0),
+    "item_count": 1,
+    "item_total": "59.99",
+    "freight_total": "16.18",
+    "payment_count": 1,
+    "payment_total": "76.17",
+    "payment_types": "credit_card",
+}
+
+
+def test_customer_b_is_overdue_before_delivery_without_future_dates():
+    as_of = datetime(2018, 4, 1, 12, 0, 0)
+    session = RetailSession(
+        customer_unique_id=B_ORDER["customer_unique_id"],
+        as_of=as_of,
+    )
+    visible = _visible_order_row(B_ORDER, session)
+    assert visible is not None
+    assert visible.visible_progress == "in_transit"
+    assert visible.overdue_days == 5
+    assert visible.order_delivered_customer_date is None
+    assert visible.delivery_delay_days is None
+    dumped = visible.model_dump()
+    assert "source_order_status" not in dumped
+    assert datetime(2018, 4, 17, 21, 34, 51) not in dumped.values()
+
+
+def test_customer_b_delivery_is_visible_after_delivery_timestamp():
+    as_of = datetime(2018, 4, 18, 0, 0, 0)
+    assert visible_progress(B_ORDER, as_of) == "delivered"
+    assert delivery_delay_days(B_ORDER, as_of) == 21
+    assert overdue_days(B_ORDER, as_of) == 0
+
+
+def test_review_content_waits_for_answer_timestamp():
+    created = datetime(2018, 3, 29, 0, 0, 0)
+    answered = datetime(2018, 3, 31, 8, 44, 15)
+    assert created < datetime(2018, 3, 30, 12, 0, 0) < answered
+    assert review_content_visible(answered, datetime(2018, 3, 30, 12, 0, 0)) is False
+    assert review_content_visible(answered, datetime(2018, 4, 1, 12, 0, 0)) is True
+    assert review_content_visible(None, datetime(2018, 4, 1, 12, 0, 0)) is False
+
+
+def test_missing_delivery_timestamp_stays_unknown():
+    row = {
+        **B_ORDER,
+        "order_delivered_customer_date": None,
+        "order_delivered_carrier_date": datetime(2017, 11, 30, 18, 12, 23),
+        "order_purchase_timestamp": datetime(2017, 11, 28, 17, 44, 7),
+        "order_approved_at": datetime(2017, 11, 28, 17, 56, 40),
+    }
+    assert visible_progress(row, datetime(2018, 1, 1, 0, 0, 0)) == "delivery_unknown"
+
+
+def test_chronology_flags_inconsistent_delivery():
+    row = {
+        **B_ORDER,
+        "order_delivered_customer_date": datetime(2018, 3, 1, 0, 0, 0),
+    }
+    assert "delivered_before_purchase" in chronology_flags(row)

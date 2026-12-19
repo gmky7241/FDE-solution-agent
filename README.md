@@ -146,9 +146,8 @@ uv.lock
 
 Not created yet, because they have no working retail functionality:
 
-- retail order tools and models
-- `evals/`
 - retail Search service
+- `evals/`
 - empty placeholder test folders
 
 ## Documentation
@@ -159,6 +158,7 @@ Not created yet, because they have no working retail functionality:
 | [docs/Retail_Servicing_Agent_Cursor.md](docs/Retail_Servicing_Agent_Cursor.md) | Approved retail architecture direction |
 | [docs/architecture.md](docs/architecture.md) | Target retail flow and current telecom baseline |
 | [docs/retail_ingestion.md](docs/retail_ingestion.md) | Reviewed Milestone 3 load, reconciliation, and rollback steps |
+| [docs/retail_retrieval.md](docs/retail_retrieval.md) | Milestone 4 retail retrieval tools, grants, and verification |
 | [docs/requirements_telecom_v1.md](docs/requirements_telecom_v1.md) | Archived telecom requirements v1.0 |
 | [docs/stage1_runtime_verification.md](docs/stage1_runtime_verification.md) | Snowflake role, Cortex, and Search checks |
 | [docs/data_foundation_review.md](docs/data_foundation_review.md) | Synthetic telecom foundation review |
@@ -180,5 +180,6 @@ Not created yet, because they have no working retail functionality:
 - Cursor MCP is still `ACCOUNTADMIN` until a restricted PAT is created by the candidate.
 - Duplicate escalation prevention is select-then-insert, so a concurrent race remains possible.
 - The candidate gold-set evaluation file is not authored yet.
-- Order tools, synthetic retail support data, and retail Search are not implemented.
+- Retail retrieval tools are implemented and not yet wired into orchestration or Streamlit.
+- Synthetic retail support data and retail Search are not implemented.
 - Salesforce, Agentforce, Agent Script, Service Cloud, and Data 360 remain proposed production options.
