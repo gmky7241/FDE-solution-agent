@@ -4,9 +4,14 @@ Status: prepared for candidate review. These steps have not been executed in Sno
 
 Milestone 3 loads the verified local Olist files into isolated `RAW_RETAIL` tables and `RETAIL` views. Telecom `CORE`, `SEARCH`, and `APP` objects stay in place. The running Streamlit app remains the telecom baseline.
 
+Available local connection names, without credential details:
+
+- `servicing_setup` — setup connection for reviewed ingestion
+- `servicing_app` — application runtime only; do not use for load
+
 ## Required privileges
 
-Use a setup session, not `SERVICING_APP_ROLE` or `SERVICING_MCP_RO`.
+Use `servicing_setup`, not `SERVICING_APP_ROLE` or `SERVICING_MCP_RO`.
 
 The setup session needs:
 
@@ -16,7 +21,7 @@ The setup session needs:
 - `CREATE TABLE`, `CREATE STAGE`, `CREATE FILE FORMAT`, and `CREATE VIEW` on the new retail schemas
 - permission to `PUT` and `COPY INTO` the retail staging tables
 
-`ACCOUNTADMIN` can be used for a manually reviewed setup session. Do not use that connection for application runtime or autonomous agent SQL.
+The local `servicing_setup` connection currently uses `ACCOUNTADMIN`, so pass `--reviewed-setup`. Do not use that connection for application runtime or autonomous agent SQL.
 
 Do not grant `SERVICING_APP_ROLE` access to `RAW_RETAIL` or `RETAIL` in this milestone. The application still reads telecom tables.
 
@@ -27,83 +32,60 @@ uv run python scripts/prepare_olist_data.py
 uv run python scripts/preflight_olist_load.py
 ```
 
-Preflight fails if validation fails or dataset integrity tests fail or skip.
+The loader always runs this preflight. There is no skip flag.
 
-## Review, then load
+## Review, then first load
 
-1. Review `sql/04_retail_setup.sql`, `sql/05_retail_views.sql`, `scripts/load_olist_retail.py`, and `scripts/reconcile_olist_retail.py`.
-2. Confirm the named setup connection in `~/.snowflake/connections.toml`. Do not use `servicing_app`.
-3. Run the loader only after that review:
+1. Review the retail SQL and loader scripts.
+2. Confirm `servicing_setup` is the setup connection.
+3. Run the first load only after that review:
 
 ```bash
 uv run python scripts/load_olist_retail.py \
-  --connection <setup_connection_name> \
+  --connection servicing_setup \
   --reviewed-setup
 ```
-
-`--reviewed-setup` is required when the session role is `ACCOUNTADMIN`.
 
 The loader:
 
 1. Runs local preflight.
-2. Creates retail schemas, file format, stage, published tables, staging tables, and previous-snapshot tables if they do not exist.
+2. Creates retail objects if they do not exist.
 3. Loads only staging tables.
-4. Validates staging row counts.
-5. Swaps staging into published tables if the published tables are empty.
-6. Stops if published tables already contain data, unless `--publish-replace` is supplied after review.
+4. Validates staging counts, unique keys, referential integrity, delay totals, payment/item sums, and nonblank comments.
+5. Publishes only after staging validation succeeds.
+6. Records each completed swap and swaps back if a later swap fails.
 7. Creates retail views.
-8. Runs reconciliation.
+8. Runs post-publication reconciliation. If views or reconciliation fail, it swaps published tables back. A failed first load also drops the retail views. A failed replacement recreates views over the restored previous tables.
 
-`--publish-replace` clones the current published tables to `*_PREV`, then swaps in the validated staging tables. Published tables are not truncated.
+`--publish-replace` is not part of the first load. Use it only after a later review if published tables already contain data. It clones the current published tables to `*_PREV` and refuses to overwrite nonempty recovery copies when published tables are incomplete.
 
 ## Reconciliation
 
 ```bash
 uv run python scripts/reconcile_olist_retail.py \
-  --connection <setup_connection_name> \
+  --connection servicing_setup \
   --reviewed-setup
 ```
 
-You can also run the queries in `sql/06_retail_reconciliation.sql`.
-
-Expected published counts:
-
-| Object | Expected rows |
-|---|---:|
-| `RAW_RETAIL.CUSTOMERS` | 99,441 |
-| Distinct `CUSTOMER_UNIQUE_ID` | 96,096 |
-| `RAW_RETAIL.ORDERS` | 99,441 |
-| `RAW_RETAIL.ORDER_ITEMS` | 112,650 |
-| `RAW_RETAIL.ORDER_PAYMENTS` | 103,886 |
-| `RAW_RETAIL.ORDER_REVIEWS` | 99,224 |
-| `RAW_RETAIL.PRODUCTS` | 32,951 |
-| `RAW_RETAIL.SELLERS` | 3,095 |
-| `RAW_RETAIL.CATEGORY_TRANSLATIONS` | 71 |
-
-Also reproduce delivered 96,478, on-time/late 89,936/6,534, mean review scores 4.29/2.27, 814 excess duplicate review rows, and 789 repeated `review_id` values.
-
-Demo checks:
-
-- Customer A has 17 orders.
-- Customer B order `a3ba21f961c9d61f7502766974371616` is 21 days late, and the review timestamp precedes delivery.
-- Customer C order `005d9a5423d47281ac463a968b3936fb` has 3 items.
-- Customer D order `0016dfedd97fc2950e388d2971d718c7` has 2 payments.
-- Customer E order `0ce9a24111d850192a933fcaab6fbad3` has minimum review score 1.
-- Customer F order `2d1e2d5bf4dc7227b3bfebb81328c15f` is `delivered` with a null customer delivery timestamp.
-- Customer A does not own Customer B's order.
-
-Optional live integration test after a successful load:
-
-```bash
-REQUIRE_RETAIL_SNOWFLAKE=1 \
-SNOWFLAKE_SETUP_CONNECTION_NAME=<setup_connection_name> \
-uv run pytest tests/integration/test_retail_reconciliation.py
-```
+Expected published counts remain the verified local profile, including 40,950 nonblank review comments after trimming spaces, tabs, and newlines.
 
 ## Replay notes
 
-`RETAIL.ORDER_SUMMARY` keeps purchase, approval, carrier, customer-delivery, and estimate timestamps. Delay is null when either delivery or estimate is missing. Later retrieval must filter by the session as-of time. Final `ORDER_STATUS` alone is not sufficient for replay.
+`RETAIL.ORDER_SUMMARY` exposes `SOURCE_ORDER_STATUS`, final `DELIVERY_DELAY_DAYS`, and milestone timestamps. Retrieval must derive visible progress from timestamps and the session as-of time. `RETAIL.ORDER_REVIEWS` stays at review-row grain so future reviews can be hidden. `RETAIL.CUSTOMER_PROFILE` stores identity only. Location comes from the same order-scoped customer row on `ORDER_SUMMARY`. Session location is the latest applicable order location at the as-of time.
 
-## Rollback
+A first successful load has no `*_PREV` snapshot. Default rollback then drops retail views and leaves published retail tables in place. Restore from `*_PREV` is available only after a reviewed `--publish-replace`.
 
-Review `sql/07_retail_rollback.sql` before running it. The default rollback drops retail views only. Full removal of `RAW_RETAIL` and `RETAIL` is optional, candidate-executed, and must not drop telecom schemas or `SEARCH.PUBLIC_POLICY_SEARCH`.
+## Recovery and rollback
+
+If publication fails after some swaps, the loader swaps those tables back with staging.
+
+If recovery copies exist:
+
+```bash
+uv run python scripts/recover_olist_retail.py \
+  --connection servicing_setup \
+  --reviewed-setup \
+  --confirm-restore
+```
+
+Review `sql/07_retail_rollback.sql` and `sql/08_retail_restore.sql` before running them. Default rollback drops retail views. Restore swaps published retail tables with `*_PREV`. Neither path drops telecom schemas or `SEARCH.PUBLIC_POLICY_SEARCH`.

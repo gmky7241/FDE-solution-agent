@@ -12,6 +12,7 @@ import subprocess
 import sys
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import snowflake.connector
 
@@ -28,11 +29,12 @@ from retail_olist import (
     WAREHOUSE,
     split_sql,
 )
+from validate_retail_tables import validate_retail_tables
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def execute(cur: snowflake.connector.cursor.SnowflakeCursor, sql: str) -> None:
+def execute(cur: Any, sql: str) -> None:
     cur.execute(sql)
 
 
@@ -42,7 +44,7 @@ def fetch_value(cur: snowflake.connector.cursor.SnowflakeCursor, sql: str) -> ob
     return None if row is None else row[0]
 
 
-def run_sql_file(cur: snowflake.connector.cursor.SnowflakeCursor, path: Path) -> None:
+def run_sql_file(cur: Any, path: Path) -> None:
     for statement in split_sql(path.read_text(encoding="utf-8")):
         execute(cur, statement)
 
@@ -78,6 +80,10 @@ def published_count(cur: snowflake.connector.cursor.SnowflakeCursor, table: str)
     return as_int(fetch_value(cur, f"SELECT COUNT(*) FROM {RAW_SCHEMA}.{table}") or 0)
 
 
+def previous_count(cur: snowflake.connector.cursor.SnowflakeCursor, table: str) -> int:
+    return as_int(fetch_value(cur, f"SELECT COUNT(*) FROM {RAW_SCHEMA}.{table}_PREV") or 0)
+
+
 def load_staging(cur: snowflake.connector.cursor.SnowflakeCursor) -> dict[str, int]:
     execute(cur, f"REMOVE @{STAGE}")
     loaded: dict[str, int] = {}
@@ -85,7 +91,7 @@ def load_staging(cur: snowflake.connector.cursor.SnowflakeCursor) -> dict[str, i
         csv_path = PROCESSED_DIR / spec["csv"]
         if not csv_path.is_file():
             raise FileNotFoundError(f"Missing processed CSV: {csv_path}")
-        table = spec["published"]
+        table = str(spec["published"])
         execute(cur, f"TRUNCATE TABLE {RAW_SCHEMA}.{table}_STG")
         put_uri = csv_path.resolve().as_uri()
         execute(cur, f"PUT {put_uri} @{STAGE} OVERWRITE=TRUE AUTO_COMPRESS=TRUE")
@@ -100,11 +106,21 @@ def load_staging(cur: snowflake.connector.cursor.SnowflakeCursor) -> dict[str, i
                 "FORCE = TRUE"
             ),
         )
-        rows = staging_count(cur, table)
-        if rows != spec["expected_rows"]:
-            raise SystemExit(f"{table}_STG row count {rows} != expected {spec['expected_rows']}")
-        loaded[table] = rows
+        loaded[table] = staging_count(cur, table)
     return loaded
+
+
+def recover_swaps(cur: Any, swapped: list[str]) -> None:
+    for table in reversed(swapped):
+        execute(cur, f"ALTER TABLE {RAW_SCHEMA}.{table} SWAP WITH {RAW_SCHEMA}.{table}_STG")
+
+
+def rollback_publication(cur: Any, swapped: list[str], first_load: bool) -> None:
+    recover_swaps(cur, swapped)
+    if first_load:
+        run_sql_file(cur, SQL_DIR / "07_retail_rollback.sql")
+    else:
+        run_sql_file(cur, SQL_DIR / "05_retail_views.sql")
 
 
 def publish_staging(
@@ -112,32 +128,59 @@ def publish_staging(
 ) -> dict[str, str]:
     actions: dict[str, str] = {}
     published_nonempty = [
-        spec["published"] for spec in LOAD_TABLES if published_count(cur, spec["published"]) > 0
+        str(spec["published"])
+        for spec in LOAD_TABLES
+        if published_count(cur, str(spec["published"])) > 0
     ]
+    first_load = not published_nonempty
+    prev_nonempty = [
+        str(spec["published"])
+        for spec in LOAD_TABLES
+        if previous_count(cur, str(spec["published"])) > 0
+    ]
+    published_complete = all(
+        published_count(cur, str(spec["published"])) == spec["expected_rows"]
+        for spec in LOAD_TABLES
+    )
+    if prev_nonempty and not published_complete:
+        raise SystemExit(
+            "Recovery copies exist and published tables are incomplete. "
+            "Run scripts/recover_olist_retail.py before another publish attempt."
+        )
     if published_nonempty and not publish_replace:
         raise SystemExit(
             "Published RAW_RETAIL tables already contain data: "
             + ", ".join(published_nonempty)
             + ". Staging was loaded and validated. Re-run with --publish-replace "
-            "only after reviewing the staged counts."
+            "only after reviewing the staged validation report."
         )
 
-    for spec in LOAD_TABLES:
-        table = spec["published"]
-        if published_count(cur, table) > 0:
-            execute(
-                cur,
-                (f"CREATE OR REPLACE TABLE {RAW_SCHEMA}.{table}_PREV CLONE {RAW_SCHEMA}.{table}"),
-            )
-            actions[table] = "cloned_previous_and_swapped"
-        else:
-            actions[table] = "swapped_into_empty_published"
-        execute(cur, f"ALTER TABLE {RAW_SCHEMA}.{table} SWAP WITH {RAW_SCHEMA}.{table}_STG")
-        published_rows = published_count(cur, table)
-        if published_rows != spec["expected_rows"]:
-            raise SystemExit(
-                f"Published {table} row count {published_rows} != expected {spec['expected_rows']}"
-            )
+    swapped: list[str] = []
+    try:
+        for spec in LOAD_TABLES:
+            table = str(spec["published"])
+            if published_count(cur, table) > 0:
+                if previous_count(cur, table) > 0 and not published_complete:
+                    raise SystemExit(f"Refusing to overwrite recovery copy {table}_PREV.")
+                execute(
+                    cur,
+                    f"CREATE OR REPLACE TABLE {RAW_SCHEMA}.{table}_PREV CLONE {RAW_SCHEMA}.{table}",
+                )
+                actions[table] = "cloned_previous_and_swapped"
+            else:
+                actions[table] = "swapped_into_empty_published"
+            execute(cur, f"ALTER TABLE {RAW_SCHEMA}.{table} SWAP WITH {RAW_SCHEMA}.{table}_STG")
+            swapped.append(table)
+            published_rows = published_count(cur, table)
+            if published_rows != spec["expected_rows"]:
+                raise SystemExit(
+                    f"Published {table} row count {published_rows} != expected {spec['expected_rows']}"
+                )
+    except Exception:
+        recover_swaps(cur, swapped)
+        raise
+    actions["swapped_tables"] = ",".join(swapped)
+    actions["first_load"] = "true" if first_load else "false"
     return actions
 
 
@@ -158,11 +201,6 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Allow swapping validated staging data over nonempty published tables.",
     )
-    parser.add_argument(
-        "--skip-preflight",
-        action="store_true",
-        help="Skip local preflight. Not recommended.",
-    )
     return parser.parse_args()
 
 
@@ -170,8 +208,7 @@ def main() -> None:
     args = parse_args()
     if args.connection == "servicing_app":
         raise SystemExit("Use a setup connection, not the application connection servicing_app.")
-    if not args.skip_preflight:
-        run_preflight()
+    run_preflight()
 
     conn = snowflake.connector.connect(connection_name=args.connection)
     try:
@@ -179,15 +216,28 @@ def main() -> None:
             role = require_setup_session(cur, args.reviewed_setup)
             run_sql_file(cur, SQL_DIR / "04_retail_setup.sql")
             staged = load_staging(cur)
+            staging_report = validate_retail_tables(cur, "_STG")
+            if not staging_report["ok"]:
+                raise SystemExit(
+                    "Staging validation failed; published tables were not changed: "
+                    + "; ".join(staging_report["failures"])
+                )
             actions = publish_staging(cur, args.publish_replace)
-            run_sql_file(cur, SQL_DIR / "05_retail_views.sql")
+            swapped = [name for name in actions.get("swapped_tables", "").split(",") if name]
+            first_load = actions.get("first_load") == "true"
+            try:
+                run_sql_file(cur, SQL_DIR / "05_retail_views.sql")
+            except Exception:
+                rollback_publication(cur, swapped, first_load)
+                raise
         result = {
             "role": role,
             "staged_rows": staged,
+            "staging_validation": staging_report,
             "publish_actions": actions,
             "views_created": True,
         }
-        print(json.dumps(result, indent=2))
+        print(json.dumps(result, indent=2, default=str))
         reconcile = subprocess.run(
             [
                 sys.executable,
@@ -200,7 +250,11 @@ def main() -> None:
             check=False,
         )
         if reconcile.returncode != 0:
-            raise SystemExit("Retail load finished, but reconciliation failed.")
+            with conn.cursor() as recover_cur:
+                rollback_publication(recover_cur, swapped, first_load)
+            raise SystemExit(
+                "Post-publication reconciliation failed. Published retail tables were swapped back."
+            )
     finally:
         conn.close()
 

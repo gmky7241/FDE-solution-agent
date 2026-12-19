@@ -36,7 +36,7 @@ Orders and support tickets remain separate. An order can be delivered while a re
 | `src/servicing_agent/tools/` | Customer, ticket, knowledge, escalation | Add order tools; keep tickets separate from orders |
 | `src/servicing_agent/services/` | Snowflake session checks, `AI_COMPLETE`, Cortex Search | Reuse; point Search at an isolated retail public corpus |
 | `src/servicing_agent/models/` | Telecom account and ticket contracts | Add retail customer, order, and support contracts |
-| `sql/` | Telecom roles, foundation, and Search | Retail setup, views, reconciliation, and rollback live in `sql/04`–`sql/07`; keep existing files |
+| `sql/` | Telecom roles, foundation, and Search | Retail setup, views, reconciliation, rollback, and restore live in `sql/04`–`sql/08`; keep existing files |
 
 `streamlit_app.py` stays at the repository root so Streamlit can rerun the page script directly.
 

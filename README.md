@@ -89,7 +89,7 @@ Existing telecom SQL, kept for rollback:
 
 Do not rerun the telecom data-foundation script against a live demo unless you intend to replace the synthetic telecom rows.
 
-Retail ingestion SQL and scripts are prepared for review in [docs/retail_ingestion.md](docs/retail_ingestion.md). They have not been executed. Use a reviewed setup connection, not `servicing_app` and not Cursor MCP.
+Retail ingestion SQL and scripts are prepared for review in [docs/retail_ingestion.md](docs/retail_ingestion.md). They have not been executed. Use the reviewed `servicing_setup` connection, not `servicing_app` and not Cursor MCP.
 
 Prepare and validate the verified local Olist files. Do not download a replacement dataset.
 
@@ -130,7 +130,7 @@ src/servicing_agent/
   services/              Snowflake, Cortex AI, Cortex Search
   models/                Pydantic contracts
 sql/                     Telecom setup plus retail ingestion, views, reconciliation, and rollback
-scripts/                 Local Olist prepare, validation, preflight, load, and reconciliation
+scripts/                 Local Olist prepare, validation, preflight, load, reconciliation, and restore
 tests/unit/              Guardrail, model, and retail SQL contract tests
 tests/data/              Local Olist integrity tests
 tests/integration/       Optional retail Snowflake reconciliation tests
