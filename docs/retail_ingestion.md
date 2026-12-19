@@ -53,9 +53,9 @@ The loader:
 3. Loads only staging tables.
 4. Validates staging counts, unique keys, referential integrity, delay totals, payment/item sums, and nonblank comments.
 5. Publishes only after staging validation succeeds.
-6. Records each completed swap and swaps back if a later swap fails.
+6. Records each completed swap and swaps back if a later swap or published row-count check fails.
 7. Creates retail views.
-8. Runs post-publication reconciliation. If views or reconciliation fail, it swaps published tables back. A failed first load also drops the retail views. A failed replacement recreates views over the restored previous tables.
+8. Runs post-publication reconciliation. If views or reconciliation fail, including a reconciliation launch failure, it swaps published tables back. A failed first load also drops the retail views. A failed replacement recreates views over the restored previous tables. Publication failures exit nonzero.
 
 `--publish-replace` is not part of the first load. Use it only after a later review if published tables already contain data. It clones the current published tables to `*_PREV` and refuses to overwrite nonempty recovery copies when published tables are incomplete.
 

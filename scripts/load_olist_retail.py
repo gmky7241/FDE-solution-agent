@@ -34,11 +34,15 @@ from validate_retail_tables import validate_retail_tables
 ROOT = Path(__file__).resolve().parents[1]
 
 
+class RetailLoadError(Exception):
+    """Publication or recovery failed. Converted to a nonzero CLI exit at process start."""
+
+
 def execute(cur: Any, sql: str) -> None:
     cur.execute(sql)
 
 
-def fetch_value(cur: snowflake.connector.cursor.SnowflakeCursor, sql: str) -> object:
+def fetch_value(cur: Any, sql: str) -> object:
     cur.execute(sql)
     row = cur.fetchone()
     return None if row is None else row[0]
@@ -68,19 +72,19 @@ def require_setup_session(
 
 def as_int(value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int | float | str | Decimal):
-        raise SystemExit(f"Expected a numeric query result, got {value!r}")
+        raise RetailLoadError(f"Expected a numeric query result, got {value!r}")
     return int(value)
 
 
-def staging_count(cur: snowflake.connector.cursor.SnowflakeCursor, table: str) -> int:
+def staging_count(cur: Any, table: str) -> int:
     return as_int(fetch_value(cur, f"SELECT COUNT(*) FROM {RAW_SCHEMA}.{table}_STG") or 0)
 
 
-def published_count(cur: snowflake.connector.cursor.SnowflakeCursor, table: str) -> int:
+def published_count(cur: Any, table: str) -> int:
     return as_int(fetch_value(cur, f"SELECT COUNT(*) FROM {RAW_SCHEMA}.{table}") or 0)
 
 
-def previous_count(cur: snowflake.connector.cursor.SnowflakeCursor, table: str) -> int:
+def previous_count(cur: Any, table: str) -> int:
     return as_int(fetch_value(cur, f"SELECT COUNT(*) FROM {RAW_SCHEMA}.{table}_PREV") or 0)
 
 
@@ -123,9 +127,7 @@ def rollback_publication(cur: Any, swapped: list[str], first_load: bool) -> None
         run_sql_file(cur, SQL_DIR / "05_retail_views.sql")
 
 
-def publish_staging(
-    cur: snowflake.connector.cursor.SnowflakeCursor, publish_replace: bool
-) -> dict[str, str]:
+def publish_staging(cur: Any, publish_replace: bool) -> dict[str, str]:
     actions: dict[str, str] = {}
     published_nonempty = [
         str(spec["published"])
@@ -143,12 +145,12 @@ def publish_staging(
         for spec in LOAD_TABLES
     )
     if prev_nonempty and not published_complete:
-        raise SystemExit(
+        raise RetailLoadError(
             "Recovery copies exist and published tables are incomplete. "
             "Run scripts/recover_olist_retail.py before another publish attempt."
         )
     if published_nonempty and not publish_replace:
-        raise SystemExit(
+        raise RetailLoadError(
             "Published RAW_RETAIL tables already contain data: "
             + ", ".join(published_nonempty)
             + ". Staging was loaded and validated. Re-run with --publish-replace "
@@ -161,7 +163,7 @@ def publish_staging(
             table = str(spec["published"])
             if published_count(cur, table) > 0:
                 if previous_count(cur, table) > 0 and not published_complete:
-                    raise SystemExit(f"Refusing to overwrite recovery copy {table}_PREV.")
+                    raise RetailLoadError(f"Refusing to overwrite recovery copy {table}_PREV.")
                 execute(
                     cur,
                     f"CREATE OR REPLACE TABLE {RAW_SCHEMA}.{table}_PREV CLONE {RAW_SCHEMA}.{table}",
@@ -173,7 +175,7 @@ def publish_staging(
             swapped.append(table)
             published_rows = published_count(cur, table)
             if published_rows != spec["expected_rows"]:
-                raise SystemExit(
+                raise RetailLoadError(
                     f"Published {table} row count {published_rows} != expected {spec['expected_rows']}"
                 )
     except Exception:
@@ -204,6 +206,40 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def complete_publication(
+    conn: Any,
+    connection: str,
+    reviewed_setup: bool,
+    swapped: list[str],
+    first_load: bool,
+) -> None:
+    try:
+        reconcile = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "scripts" / "reconcile_olist_retail.py"),
+                "--connection",
+                connection,
+                *(["--reviewed-setup"] if reviewed_setup else []),
+            ],
+            cwd=ROOT,
+            check=False,
+        )
+    except OSError as exc:
+        with conn.cursor() as recover_cur:
+            rollback_publication(recover_cur, swapped, first_load)
+        raise RetailLoadError(
+            "Post-publication reconciliation failed to start. "
+            "Published retail tables were swapped back."
+        ) from exc
+    if reconcile.returncode != 0:
+        with conn.cursor() as recover_cur:
+            rollback_publication(recover_cur, swapped, first_load)
+        raise RetailLoadError(
+            "Post-publication reconciliation failed. Published retail tables were swapped back."
+        )
+
+
 def main() -> None:
     args = parse_args()
     if args.connection == "servicing_app":
@@ -218,7 +254,7 @@ def main() -> None:
             staged = load_staging(cur)
             staging_report = validate_retail_tables(cur, "_STG")
             if not staging_report["ok"]:
-                raise SystemExit(
+                raise RetailLoadError(
                     "Staging validation failed; published tables were not changed: "
                     + "; ".join(staging_report["failures"])
                 )
@@ -238,26 +274,23 @@ def main() -> None:
             "views_created": True,
         }
         print(json.dumps(result, indent=2, default=str))
-        reconcile = subprocess.run(
-            [
-                sys.executable,
-                str(ROOT / "scripts" / "reconcile_olist_retail.py"),
-                "--connection",
-                args.connection,
-                *(["--reviewed-setup"] if args.reviewed_setup else []),
-            ],
-            cwd=ROOT,
-            check=False,
+        complete_publication(
+            conn,
+            args.connection,
+            args.reviewed_setup,
+            swapped,
+            first_load,
         )
-        if reconcile.returncode != 0:
-            with conn.cursor() as recover_cur:
-                rollback_publication(recover_cur, swapped, first_load)
-            raise SystemExit(
-                "Post-publication reconciliation failed. Published retail tables were swapped back."
-            )
     finally:
         conn.close()
 
 
+def cli() -> None:
+    try:
+        main()
+    except RetailLoadError as exc:
+        raise SystemExit(str(exc)) from exc
+
+
 if __name__ == "__main__":
-    main()
+    cli()
