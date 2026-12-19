@@ -1,7 +1,7 @@
 # The Servicing Agent — POC Requirements
 **Superseded discussion draft v0.1 | Salesforce Forward Deployed Engineer interview preparation**
 
-> Superseded on 19 Dec 2026 by the frozen reviewed source of truth in [requirements.md](requirements.md). Keep this file only as discussion history. Do not implement against it.
+> Superseded. The active source of truth is retail [requirements.md](requirements.md) v2.0. Telecom v1.0 is archived in [requirements_telecom_v1.md](requirements_telecom_v1.md). Keep this file only as discussion history. Do not implement against it.
 
 > This is a planning aid, not a completed interview submission. The candidate must independently validate assumptions, make design decisions, implement the solution, run evaluations and prepare the presentation under the stated interview AI-use policy.
 

@@ -28,6 +28,8 @@ isProject: false
 
 # Servicing Agent POC Plan v2
 
+**Status:** Superseded for domain and sequencing by [requirements.md](requirements.md) v2.0. Kept as the telecom-era working plan.
+
 Working planning aid for candidate review. The candidate owns requirements, implementation, evaluation and presentation; use development assistants for documentation, review, debugging and validation under the interview AI-use policy.
 
 ## Verdict on the draft

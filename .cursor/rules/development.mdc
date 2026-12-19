@@ -3,15 +3,20 @@ description: Servicing Agent development guidelines
 alwaysApply: true
 ---
 
-- Follow the frozen reviewed requirements in docs/requirements.md (v1.0). docs/Servicing_Agent_Requirements_Draft.md and the earlier reconstructed requirements text are superseded.
-- Use docs/Servicing_Agent_POC_Plan_v2.md as the working development plan. Do not implement application stages until the data foundation and Stage 1 runtime checks are complete.
+- Follow the approved retail requirements in docs/requirements.md (v2.0). docs/requirements_telecom_v1.md, docs/Servicing_Agent_Requirements_Draft.md, and docs/Servicing_Agent_POC_Plan_v2.md are superseded.
+- Use docs/Retail_Servicing_Agent_Cursor.md as the approved retail architecture direction, subject to candidate implementation decisions.
+- This is a domain migration of the existing app. Do not restart the project, add a second application, or delete telecom Snowflake objects.
+- Implement one verified milestone at a time. Do not skip ahead of local dataset validation and isolated retail ingestion.
+- Reuse the verified local Olist ZIP and extracted CSVs. Do not download another dataset. Keep raw archives and extracted CSVs outside Git and outside docs/.
 - Prefer simple, maintainable solutions over unnecessary abstractions.
 - Do not introduce new frameworks without justification. Keep the stack to Python, Snowflake SQL, Cortex AI, Cortex Search, and Streamlit unless a later reviewed decision changes it.
 - Consult official documentation and Context7 when verifying APIs.
 - Use relevant installed skills when reviewing their respective components.
-- Do not invent Snowflake schemas, API methods, or test results.
+- Do not invent Snowflake schemas, API methods, test results, demo customers, as-of times, or expected gold-set answers.
 - Never expose credentials or commit secrets.
-- Enforce customer-level authorization outside the LLM.
+- Enforce customer-level authorization outside the LLM. Keep orders and support tickets as separate entities.
+- Cursor MCP currently authenticates as ACCOUNTADMIN. Do not use MCP for further database inspection or development until a restricted SERVICING_MCP_RO connection is verified.
+- Keep SERVICING_APP_ROLE as the application runtime role. Do not grant administrative privileges to the application.
 - Explain architectural trade-offs before recommending changes.
 - Make small, reviewable changes.
 - Flag failures and limitations honestly.

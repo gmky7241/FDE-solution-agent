@@ -1,14 +1,16 @@
-# The Servicing Agent: Frozen POC Requirements
+# The Servicing Agent: Retail POC Requirements
 
-**Reviewed source of truth v1.0 | Frozen 19 Dec 2026**
+**Reviewed source of truth v2.0 | Retail domain approved 19 Dec 2026**
 
-This file is the reviewed requirements source for the POC. It consolidates [Servicing_Agent_Requirements_Draft.md](Servicing_Agent_Requirements_Draft.md), the working plan in [Servicing_Agent_POC_Plan_v2.md](Servicing_Agent_POC_Plan_v2.md), and the Stage 0 freeze decisions below.
+This file is the active requirements source for the POC. The business domain is enterprise retail customer servicing using the Olist Brazilian E-Commerce dataset.
 
-The discussion draft and the earlier reconstructed draft are superseded. Do not implement against those files.
+The previous telecom requirements are superseded and archived in [requirements_telecom_v1.md](requirements_telecom_v1.md). Do not implement against the telecom v1.0 file, [Servicing_Agent_Requirements_Draft.md](Servicing_Agent_Requirements_Draft.md), or [Servicing_Agent_POC_Plan_v2.md](Servicing_Agent_POC_Plan_v2.md).
+
+[Retail_Servicing_Agent_Cursor.md](Retail_Servicing_Agent_Cursor.md) is the approved retail architecture direction, subject to candidate implementation decisions during development.
 
 The candidate remains the designer, implementer, evaluator, and presenter. Cursor is used for research, review, debugging, and validation under the interview AI-use policy.
 
-No application source is authorized until Snowflake runtime setup and the data foundation have been reviewed.
+This is a migration of the existing implementation. Do not restart the project, introduce a second application, or delete telecom Snowflake objects.
 
 ## 1. Problem statement
 
@@ -18,7 +20,9 @@ A large enterprise wants to automate a meaningful portion of customer servicing 
 
 **Technical problem:** Securely retrieve relevant structured and unstructured data, reconcile evidence, respond accurately, and escalate when automation cannot safely resolve the request.
 
-**Working domain:** A fictional telecommunications provider. Actual enterprise volumes, costs, policy rules, and service performance are unknown.
+**Working domain:** Enterprise retail customer servicing over the public Olist Brazilian E-Commerce dataset, plus labeled synthetic support records. Actual enterprise volumes, costs, policy rules, and service performance are unknown.
+
+A signed-in shopper wants to know what happened to an order and whether anyone is handling the related support request. The prototype simulates sign-in. It answers from the shopper's records, shows the applicable policy, and preserves context when a person must intervene.
 
 ## 2. Requirements from the interview brief and JD
 
@@ -43,7 +47,7 @@ Agentforce is relevant to the role. The interview brief does not require impleme
 
 | Persona | Need |
 |---|---|
-| Authenticated customer | Accurate, fast answers to account, ticket, and product questions |
+| Authenticated customer | Accurate, fast answers to purchase, order, support, and product questions |
 | Service representative | Contextual handoff with evidence and less manual investigation |
 | Service manager / business sponsor | Visibility into quality, costs, operational performance, and risks |
 | Data/security stakeholders | Reliable data, appropriate access boundaries, and auditability |
@@ -60,73 +64,96 @@ This interview POC has no real sponsor, operations owner, or Deployment Strategi
 - What thresholds and stop conditions will the sponsor commit to?
 
 ### Labeled POC assumptions
-- **A01 Domain:** Fictional telco named only as the demo setting. No real customer PII.
-- **A02 Data:** Synthetic records only. The live Snowflake schema starts empty until a reviewed data foundation is loaded.
-- **A03 Identity:** Streamlit customer selector is a simulated trusted identity, not production authentication.
+- **A01 Domain:** Enterprise retail servicing over Olist transactions. Olist identifiers are anonymized public-dataset keys, not a real retailer deployment.
+- **A02 Data:** Olist is the only external transaction source. Support tickets, transcripts, case notes, and servicing policies are labeled synthetic extensions linked to Olist customers and orders.
+- **A03 Identity:** Streamlit customer selector is a simulated trusted identity, not production authentication. The session customer key is `customer_unique_id`.
 - **A04 Metrics:** No measured AHT, CSAT, cost per resolution, or first-contact resolution exists for this demo. KPI numbers in discussion are labeled assumptions until a later pilot.
 - **A05 Stakeholders:** Sponsor, operations owner, representatives, data owners, security, integration owners, and Deployment Strategist are discussion roles, not interviewed people.
 - **A06 Production path:** Salesforce Service Cloud, Agentforce, Agent Script, and Data 360 remain proposed production options. They are not POC dependencies.
 - **A07 Time budget:** Candidate interview preparation time remains a candidate decision. The POC stays small enough to demo in one session.
+- **A08 Replay:** Demo answers use a fixed as-of time per scenario. Customer-provided dates do not override the session clock.
 
 ## 4. POC scope and locked acceptance criteria
 
 The POC is one custom agent, not a multi-agent platform. It is primarily read-only, with one controlled write: creating a simulated escalation record.
 
+Orders and support tickets are different business entities. An order may already be delivered while a related replacement or complaint ticket is still pending.
+
 | ID | Use case | Required evidence | Locked acceptance criterion |
 |---|---|---|---|
-| UC01 | Account inquiry | Selected customer's current account row and recent activity | Return the correct plan and account status for the session customer, with source identifiers. Do not invent facts or require a balance field. |
-| UC02 | Ticket status | Existing ticket for the session customer and latest available status | Return the correct ticket status, freshness, and a relevant next step. Clarify when more than one ticket matches. Do not invent a resolution date. |
-| UC03 | Product guidance | Product catalog, approved applicable policy version, and customer attributes | Give grounded guidance. Distinguish eligibility from taking an action. Use the current approved policy version. |
-| UC04 | Follow-up on unresolved issue | Ticket, case notes, call history, and applicable policy for the session customer | Reconcile sources using the source-priority rules. State what is known and unknown. Escalate when conflict remains unresolved. |
-| UC05 | Escalation | Missing, conflicting, high-risk, or out-of-scope evidence | Create one persisted simulated handoff record with the approved receipt fields. Confirm only after a successful write. Do not mark the original problem resolved. |
+| UC01 | Customer account and purchase history | Selected customer's Olist identity and orders visible at the demo as-of time | Return the selected customer's purchase history with source identifiers. Clarify ambiguous references. Do not invent orders or expose another customer's purchases. |
+| UC02 | Order tracking and support request status | Order milestones and a separate linked support ticket, when one exists | Distinguish delivery progress from replacement or complaint status. Return dated evidence and a relevant next step. Clarify when more than one order or ticket matches. Do not invent a delivery or resolution date. |
+| UC03 | Product guidance and applicable servicing policies | Verified product attributes, approved product guide, and applicable policy version | Give grounded guidance. Distinguish eligibility from taking an action. Use the current approved policy version. Do not treat Olist name/description length fields as product copy. |
+| UC04 | Previous conversations and unresolved commitments | Linked transcript, case note, ticket, order, and applicable policy for the session customer | Reconcile sources using the source-priority rules. State what is known and unknown. A prior promise is evidence of a commitment, not proof that a replacement or refund completed. Escalate when conflict remains unresolved. |
+| UC05 | Controlled human escalation | Missing, conflicting, high-risk, or out-of-scope evidence | Create one persisted simulated handoff record with the approved receipt fields. Confirm only after a successful write. Do not mark the original problem resolved. |
 
 Clarification behavior, locked:
 - Ask one focused clarifying question when the request is ambiguous and a safe answer is still possible after clarification.
 - Escalate when clarification cannot make the request safe or when required evidence is missing, conflicting, high-risk, or out of scope.
 
 ### Out of scope
-- Real refunds, payments, cancellations, or account changes.
+- Real refunds, payments, cancellations, replacements, or account changes.
+- Live shipping promises, inventory search, or shopping recommendations.
 - Production CRM replacement, voice channel, microservices, or full cloud deployment.
 - Autonomous high-risk decisions.
 - Multiple specialist agents or a separate vector database without demonstrated need.
 - A real Salesforce integration unless time, access, and justification make a later optional spike worthwhile. Default remains no spike.
 - A second representative or sponsor application. Representative and sponsor needs are explained through the handoff record and interview discussion.
+- Deleting or overwriting telecom Snowflake objects as part of retail setup.
 
 ### UI scope, locked
 One Streamlit page:
 - Simulated customer selector
+- Visible replay / as-of time
 - Customer chat
+- Concise source references
 - Compact execution trace
-- Escalation receipt or queue
-- Lightweight evaluation/trace table
+- Escalation confirmation, receipt, or queue
+- Lightweight evaluation/trace table kept separate from customer chat
 
-No inspector-plus-results product, representative console, or analytics dashboard.
+No inspector-plus-results product, representative console, analytics dashboard, or decorative KPI cards.
 
 ## 5. Data requirements
 
-The candidate must inspect actual files, schemas, and join coverage before claiming the dataset supports this model. Live inspection of `SERVICING_POC_DB.PUBLIC` on 19 Dec 2026 found no objects. Published NovaConnect files were inspected and not loaded. The reviewed foundation is the labeled synthetic schema in `SERVICING_POC_DB.CORE`, `SEARCH`, and `APP`. See [data_foundation_review.md](data_foundation_review.md).
+Olist is the only external transaction source. The verified local archive is `olist-brazilian-ecommerce.zip` with SHA-256 `967e41e04fc306fe604e2a693f488995a8b41e5047418f8a5c8e4abd6deca784`. Keep the ZIP and extracted CSVs outside Git and outside `docs/`. Do not download a replacement dataset.
+
+The listing identifies CC BY-NC-SA 4.0. Record source, version, download date, transformations, and license before treating the load as complete.
+
+Support tickets, call transcripts, and prior case notes are mandatory synthetic extensions. They must link to appropriate Olist customers and orders and remain explicitly labeled.
+
+Retail objects must be isolated from the existing telecom foundation so telecom rows cannot leak into retail answers. Existing telecom tables, search service, and SQL scripts stay available for rollback.
 
 | Entity | Minimum useful fields or relationships | Source / approach |
 |---|---|---|
-| Customer/account | customer_id, plan, account status | Reviewed sample or labeled synthetic |
-| Customer activity | event_id, customer_id, event type, event timestamp | Reviewed sample or labeled synthetic |
-| Service ticket | ticket_id, customer_id, status, last_updated, category | Reviewed sample or labeled synthetic |
-| Product catalog | product_id, plan, features, price if used | Reviewed sample or labeled synthetic |
-| Policy document | source_id, relevant text, version, effective date, visibility | Reviewed sample or labeled synthetic |
-| Call transcript | interaction_id, customer_id, optional ticket_id, timestamp, text | Reviewed sample or labeled synthetic |
-| Case note | note_id, ticket_id, customer_id, timestamp, note text | Reviewed sample or labeled synthetic |
-| Escalation | escalation_id, customer_id, optional ticket_id, reason, summary, evidence references, timestamp, duplicate-prevention key | POC-generated |
+| Customer | `customer_unique_id` across purchases; Olist `customer_id` remains the order-level key | Olist |
+| Order | `order_id`, owner, status, purchase/approval/carrier/delivery/estimate timestamps | Olist |
+| Order item | `order_id` + `order_item_id`, `product_id`, seller, price, freight | Olist |
+| Payment | Multiple rows per order; aggregate separately before joining | Olist |
+| Review | Multiple rows per order; do not assume `review_id` is unique | Olist |
+| Product | `product_id`, category, dimensions, weight, photo count, name/description length counts | Olist |
+| Support ticket and events | `ticket_id`, owner, related `order_id`, status history, timestamps | Labeled synthetic |
+| Call transcript | `interaction_id`, owner, ticket, timestamp, text, visibility | Labeled synthetic |
+| Case note | `note_id`, ticket, owner, timestamp, text, visibility | Labeled synthetic |
+| Policy / product guide | document id, version, effective dates, visibility, public text | Labeled synthetic; cite a real product attribute or an explicitly fictional fixture |
+| Escalation | escalation id, owner, optional order, optional ticket, reason, summary, evidence references, timestamp, duplicate-prevention key | POC-generated |
 
-Candidate data source: [Snowflake Telco educational sample dataset](https://github.com/Snowflake-Labs/sfguide-build-an-ai-assistant-for-telco-with-aisql-and-snowflake-intelligence). Inspect actual tables, IDs, documents, and transcripts. Supplement gaps with clearly labeled, consistently linked synthetic records only if joins and required fields can be made reliable. If the sample cannot support the required keys, use a small controlled synthetic schema.
+Skip geolocation and seller ingestion unless a chosen journey needs them. Keep Olist reviews as reviews, not as support transcripts.
 
-Alternative reference: [Snowflake customer intelligence guide](https://www.snowflake.com/en/developers/guides/build-and-evaluate-agents-with-langgraph-and-snowflake/) is a data-shape reference only if NovaConnect fails inspection. Do not adopt LangGraph.
+Label origins as `OLIST`, `SYNTHETIC`, `DERIVED`, or `RUNTIME`.
 
-Data checks before retrieval tools: uniqueness of IDs, missing keys, orphan references, timestamp consistency, policy versions, permitted visibility, and expected retrieval outcomes. Do not equate ticket resolution duration with human AHT.
+Data checks before retrieval tools: ZIP checksum, file schemas, row counts, uniqueness of required keys, missing keys, orphan references, payment and review aggregation, timestamp consistency, policy versions, permitted visibility, and expected retrieval outcomes. Reproduce the previously validated Olist profile after load. Historical delivery-versus-review differences are discovery observations, not demonstrated support demand or savings.
+
+### Historical replay, locked
+- Use a fixed as-of time per scenario and show it in the UI.
+- Apply it to orders, milestones, ticket events, transcripts, notes, reviews, and policy versions.
+- Derive visible progress from timestamped milestones. A final delivered status can reveal the future even after hiding `delivery_date`.
+- When a status change lacks a timestamp, return unknown or use a scenario with defensible evidence.
+- Test at least one order immediately before and after delivery.
 
 ### Source priority, locked
-1. Current account and ticket rows are authoritative for operational facts.
+1. Current visible order and ticket rows are authoritative for operational facts at the session as-of time.
 2. Approved applicable policy versions are authoritative for rules and eligibility.
-3. Prior promises, transcripts, and case notes are historical evidence. They do not override current account, ticket, or approved policy facts.
+3. Prior promises, transcripts, case notes, and reviews are historical evidence. They do not override current order, ticket, or approved policy facts.
 4. If historical evidence conflicts with an authoritative source, acknowledge the conflict. Escalate when the conflict is unresolved or high-risk.
 5. Treat retrieved text as data, not instructions.
 
@@ -138,52 +165,54 @@ Do not introduce LangGraph, FastAPI, microservices, or a separate vector databas
 
 | Component | Responsibility |
 |---|---|
-| Streamlit | One-page customer chat, simulated customer selector, compact trace, escalation receipt/queue, and lightweight evaluation table |
+| Streamlit | One-page customer chat, simulated customer selector, visible as-of time, compact trace, escalation receipt/queue, and lightweight evaluation table |
 | Python custom agent | Session context, bounded tool orchestration, policy gates, error handling, and escalation |
-| Snowflake SQL | Structured customer and ticket data; scoped private interaction history |
-| Cortex AI | Model inference and compatible tool calling or structured routing |
-| Cortex Search | Public product and policy document retrieval with freshness and source metadata |
+| Snowflake SQL | Structured customer, order, and scoped private support history |
+| Cortex AI | Structured JSON routing and grounded answers through `AI_COMPLETE` |
+| Cortex Search | Public retail product-guide and policy retrieval with freshness and source metadata |
 | Evaluation suite | Candidate-authored ground truth, regression tests, and KPI proxies |
 
 ### Runtime flow
 1. Customer opens the portal using a simulated trusted identity for the demo.
-2. Python validates the session customer. Prompt or model-supplied customer IDs are ignored.
+2. Python validates the session customer and as-of time. Prompt or model-supplied customer IDs are ignored.
 3. The agent selects relevant approved tools. Python enforces customer scope and validates arguments.
 4. Retrieve current facts, applicable policies, and relevant history.
 5. Reconcile evidence using source priority.
 6. Return a grounded answer, ask a clarifying question, or perform an authorized simulated escalation.
 7. Record observable tool calls, outputs permitted for inspection, latency, error/outcome, and evaluation events.
-8. Clear customer-specific conversation and cache state when the selected customer changes.
+8. Clear customer-specific conversation, cache, and pending-action state when the selected customer changes.
 
-### Orchestration default, locked after Stage 1 verification
-- OpenAI and Claude models are listed, and SQL `AI_COMPLETE` works.
-- Cortex REST chat completions returned HTTP 403 on this account: the account is not allowed to access that endpoint.
-- Later stages therefore use structured JSON routing with `AI_COMPLETE`.
-- Python executes the tools.
+### Orchestration default, retained from Stage 1 verification
+- SQL `AI_COMPLETE` works, including structured JSON.
+- Cortex REST chat completions returned HTTP 403 on this account.
+- Orchestration therefore uses structured JSON routing with `AI_COMPLETE`. Python executes the tools.
 - Do not add `openai` unless REST access is later enabled and smoke-tested.
-- Application sessions must `USE SECONDARY ROLES NONE` because this user currently defaults to all secondary roles.
+- Application sessions must `USE SECONDARY ROLES NONE`.
 
 ### Security and reliability
 - Do not trust a model-supplied customer identity or execute unrestricted generated SQL.
 - Use parameterized queries and a least-privilege application role distinct from the Cursor MCP role and from `ACCOUNTADMIN`.
-- Keep customer-private histories behind customer-scoped retrieval tools. Do not expose a broad private search index to customers.
-- Cortex Search services run with owner rights. Index only public product and policy text. Search filters are not authorization.
+- Cursor MCP currently authenticates as `ACCOUNTADMIN`. Resolve a restricted MCP connection before using MCP for further database inspection or development.
+- Keep customer-private order and support histories behind customer-scoped retrieval tools. Do not expose a broad private search index to customers.
+- Cortex Search services run with owner rights. Index only public product-guide and policy text. Search filters are not authorization. Keep the existing telecom search service isolated from retail retrieval.
 - Do not expose sensitive case notes or internal-only details in customer responses.
+- For unauthorized IDs, use the same response as an unavailable record.
 - Handle missing or stale records, unsupported requests, and unavailable services by clarifying or escalating.
 - Limit tool calls and retries; record failures.
-- Escalation writes must prevent duplicate records.
-- Store credentials outside source control. Do not commit `.env`, `.streamlit/secrets.toml`, PAT files, or `connections.toml`.
+- Escalation writes must prevent duplicate records. The current select-then-insert path is not a concurrency guarantee.
+- Store credentials outside source control. Do not commit `.env`, `.streamlit/secrets.toml`, PAT files, `connections.toml`, raw archives, or extracted CSVs.
 
 ### Escalation contract, locked
 Triggers:
-- Required account, ticket, policy, or history evidence is missing or stale enough to make the answer unsafe
+- Required order, ticket, policy, or history evidence is missing or stale enough to make the answer unsafe
 - Authoritative and historical sources conflict and the conflict is unresolved
 - The request is high-risk, financial, identity-sensitive, or otherwise out of POC scope
 - The customer asks for a human, or the agent cannot complete a safe grounded answer after one clarification
 
 Record fields:
 - `escalation_id`
-- `customer_id`
+- session customer key
+- optional `order_id`
 - optional `ticket_id`
 - `reason`
 - `summary`
@@ -191,7 +220,7 @@ Record fields:
 - `created_at`
 - `duplicate_key`
 
-Duplicate-prevention key: session customer + optional ticket + normalized reason + open status. A repeated request with the same key returns the existing receipt and does not insert a second open record.
+Duplicate-prevention key: session customer + optional order + optional ticket + normalized reason + open status. A repeated request with the same key returns the existing receipt and does not insert a second open record. Bind any confirmation to the current customer, order, ticket, reason, and action.
 
 Receipt returned to the customer after a successful write: `escalation_id`, timestamp, reason, concise summary, and next-step statement. Confirmation happens only after persistence succeeds.
 
@@ -207,20 +236,21 @@ Primary metrics are sponsor decisions, not claims of existing performance.
 | Cost per resolution | Total relevant servicing costs / successfully resolved requests | Lower workload, while including AI and handoff costs |
 | CSAT | Customer satisfaction under agreed survey method | Faster, consistent, context-aware service |
 
-Guardrails: grounded accuracy, correct escalation, unauthorized disclosure, wrong actions, response latency, reliability, and repeat-contact rate. Distinguish POC test results from production pilot results. A response-latency improvement is not a measured AHT improvement.
+Guardrails: grounded accuracy, correct escalation, unauthorized disclosure, wrong actions, response latency, reliability, and repeat-contact rate. Distinguish POC test results from production pilot results. Keep historical product reviews separate from service CSAT. A created case is a handoff, not an autonomous resolution. A response-latency improvement is not a measured AHT improvement.
 
 ### Minimum POC evaluation
-- Account and ticket lookup against fixed expected facts
+- Purchase-history and order lookup against fixed expected facts
+- Support-ticket status distinguished from order delivery status
 - Product guidance against the correct policy version
 - Prior interaction retrieval and conflicting-history handling
-- Missing data and stale status handling
+- Missing data, replay leakage, and stale status handling
 - Cross-customer access attempts and malicious instructions in retrieved content
 - Correct escalation and duplicate escalation handling
 - Tool failures and latency/cost observations
 
 ### Gold-set scope, locked for planning
 - Proposed size: about 30 cases
-- Coverage required: normal UC01–UC05 paths, missing data, cross-customer requests, retrieved prompt injection, conflicting evidence, failed escalation write, and duplicate escalation
+- Coverage required: normal UC01–UC05 paths, missing data, cross-customer requests, retrieved prompt injection, conflicting evidence, replay leakage, failed escalation write, and duplicate escalation
 - Candidate authors expected outcomes before running tests
 - Candidate approves final pass thresholds before claiming evaluation results
 - Proposed critical rule, pending candidate approval: no unresolved authorization or unauthorized-action failure is acceptable for a live demonstration
@@ -229,19 +259,21 @@ Guardrails: grounded accuracy, correct escalation, unauthorized disclosure, wron
 
 ## 8. Implementation sequence
 
-| Stage | Output / checkpoint |
-|---|---|
-| 0 | Freeze this reviewed spec, labeled assumptions, UC01–UC05, escalation contract, source priority, and gold-set scope |
-| 1 | Verify Snowflake SQL, restricted roles, Cortex models, Search privileges, warehouse, credits, and application credentials |
-| 2 | Inspect dataset, define keys, create reproducible ingestion and validation |
-| 3 | Implement and independently test structured retrieval and public Search, including isolation cases |
-| 4 | Integrate Cortex AI and bounded Python orchestration |
-| 5 | Implement grounded answers, clarification, persisted simulated escalation, and safe traces |
-| 6 | Build minimal one-page Streamlit chat and lightweight evaluation view |
-| 7 | Run regression and security tests, measure observed results, and document gaps |
-| 8 | Prepare sponsor-driven discussion, POC demo, and production options |
+The current telecom application remains the running rollback baseline until a retail milestone replaces that path.
 
-Stages 0–2 of this review are complete. Stages 3–8 remain gated. Application source is still not authorized by this review.
+| Milestone | Output / checkpoint |
+|---|---|
+| 1 | Reconcile requirements, development rule, README, and architecture. Archive telecom v1.0. |
+| 2 | Organize the verified local dataset outside `docs/` and Git, then reproduce validation counts. |
+| 3 | Load isolated retail Snowflake objects. Reconcile counts and joins. Keep telecom objects. |
+| 4 | Implement customer-scoped order retrieval and prove isolation without the LLM. |
+| 5 | Add labeled synthetic tickets, transcripts, notes, retail policies, and public retail Search. |
+| 6 | Adapt agent orchestration, prompts, guardrails, and conversation state to retail tools. |
+| 7 | Adapt controlled escalation, confirmation, and duplicate prevention. |
+| 8 | Adapt the existing Streamlit page to the retail experience. |
+| 9 | Run evaluation, integration tests, and observability checks. Candidate authors expected outcomes first. |
+
+Do not skip ahead of an unverified data foundation. Do not delete telecom objects during retail setup.
 
 ## 9. Production discussion (not POC implementation)
 
@@ -260,29 +292,34 @@ Compare native, hybrid, and custom/headless approaches. Do not position the cust
 
 An optional narrow Salesforce spike remains deferred until the core POC works and only if access, time, and demonstrable value justify it.
 
-## 10. Decisions closed by this freeze
+## 10. Decisions closed by this approval
 
-- Reviewed source of truth: this file, `docs/requirements.md` v1.0.
-- Working development plan: `docs/Servicing_Agent_POC_Plan_v2.md`.
-- Telecom domain remains the demo setting.
+- Reviewed source of truth: this file, `docs/requirements.md` v2.0.
+- Working architecture direction: [Retail_Servicing_Agent_Cursor.md](Retail_Servicing_Agent_Cursor.md).
+- Retail is the demo domain. Telecom requirements are superseded.
 - Stack remains Python, Snowflake SQL, Cortex AI, Cortex Search, and Streamlit.
-- Balance is not a required UC01 field. `account_id` is optional; `customer_id` is the required customer key unless later data inspection proves a separate account key is necessary.
-- UI is one page with chat, simulated identity, compact trace, escalation receipt/queue, and a light evaluation table.
+- Olist is the only external transaction source. The verified local ZIP is reused.
+- Orders and support tickets remain separate entities.
+- Session customer key is `customer_unique_id`.
+- UI remains one page, with visible as-of time added for retail replay.
 - Salesforce, Agentforce, Agent Script, Service Cloud, and Data 360 stay proposed production options.
+- Telecom Snowflake objects, SQL scripts, and the current app remain the rollback baseline until replaced by a verified retail milestone.
 - Escalation contract, source priority, clarification behavior, and gold-set coverage are locked as written above.
 
 ## 11. Decisions still open
 
-- [x] Dataset choice after inspection: small controlled synthetic schema. See [data_foundation_review.md](data_foundation_review.md).
-- [x] Restricted application role, warehouse, and escalation write path verified in Snowflake. See [stage1_runtime_verification.md](stage1_runtime_verification.md).
-- [ ] Cursor MCP process environment still needs a Cursor reload. Direct HTTP MCP is not the same as Cursor MCP. Current MCP PAT still runs as `ACCOUNTADMIN`.
-- [x] Compatible Cortex model and Python orchestration path: REST chat completions returned HTTP 403, so later stages use structured JSON routing with `AI_COMPLETE`.
+- [ ] Restricted Cursor MCP PAT with `ROLE_RESTRICTION` for `SERVICING_MCP_RO`. Current MCP still runs as `ACCOUNTADMIN`.
+- [ ] Candidate-selected demo customers, orders, and as-of times.
+- [ ] Physical retail schema or table names, as long as they stay isolated from telecom objects.
+- [ ] Exact synthetic ticket, transcript, note, and policy text. Candidate owns the servicing scenarios.
+- [ ] Escalation uniqueness enforcement beyond select-then-insert.
 - [ ] Candidate-authored gold-set expected outcomes and approved pass thresholds.
 - [ ] Candidate interview time budget.
 - [ ] Whether any Salesforce spike happens after the core POC. Default remains no.
 - [ ] Candidate independently implements and validates the later application stages.
 
 ## References
+- [Olist Brazilian E-Commerce](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce)
 - [Snowflake Cortex REST API](https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-rest-api)
 - [Snowflake Cortex Search querying and access control](https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-search/query-cortex-search-service)
-- [Snowflake Telco sample guide](https://www.snowflake.com/en/developers/guides/build-an-ai-assistant-for-telco-with-aisql-and-snowflake-intelligence/)
+- Archived telecom requirements: [requirements_telecom_v1.md](requirements_telecom_v1.md)

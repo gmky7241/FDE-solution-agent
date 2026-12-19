@@ -1,32 +1,45 @@
 # Servicing agent
 
-Local proof of concept for a fictional telecom servicing agent. The app answers account, ticket, and product questions for one simulated customer, asks a clarifying question when needed, refuses cross-customer requests, and writes a simulated escalation when the request cannot be resolved safely.
+Local proof of concept for enterprise retail customer servicing. The approved domain is retail, using the Olist Brazilian E-Commerce dataset plus labeled synthetic support records.
 
-The frozen requirements are in [docs/requirements.md](docs/requirements.md) (v1.0). The working plan is [docs/Servicing_Agent_POC_Plan_v2.md](docs/Servicing_Agent_POC_Plan_v2.md). Retail and Olist notes in `docs/` are proposed follow-on work and are not loaded by this app.
+The active requirements are in [docs/requirements.md](docs/requirements.md) (v2.0). The approved architecture direction is [docs/Retail_Servicing_Agent_Cursor.md](docs/Retail_Servicing_Agent_Cursor.md). Telecom requirements v1.0 are archived in [docs/requirements_telecom_v1.md](docs/requirements_telecom_v1.md).
+
+The current running application is still the telecom baseline. Retail requirements are active; Olist is not loaded into Snowflake yet, and the Python tools still read telecom tables. Telecom objects are kept for rollback.
 
 The stack is Python 3.13, Snowflake SQL, Cortex AI, Cortex Search, and Streamlit. Customer authorization is enforced in Python, outside the model.
 
-## What the app does
+## Intended retail behavior
 
-One Streamlit page:
+One Streamlit page, after the retail milestones land:
 
 - Simulated customer selector
+- Visible replay / as-of time
 - Customer chat
 - Compact execution trace
 - Escalation receipt and open-handoff list
 - Lightweight session evaluation table
 
-Locked use cases:
+Locked retail use cases:
 
-| ID | Use case | Demo starting point |
-|---|---|---|
-| UC01 | Account inquiry | `CUST_1001` · “What is my plan and account status?” |
-| UC02 | Ticket status | `CUST_1001` has two tickets; the app should clarify which one |
-| UC03 | Product guidance | Ask about upgrade eligibility or roaming on the selected plan |
-| UC04 | Unresolved follow-up | `CUST_1006` · prior full-month credit promise vs current outage policy |
-| UC05 | Escalation | Missing, conflicting, high-risk, or human-handoff requests write one simulated receipt |
+| ID | Use case |
+|---|---|
+| UC01 | Customer account and purchase history |
+| UC02 | Order tracking and support request status |
+| UC03 | Product guidance and applicable servicing policies |
+| UC04 | Previous conversations and unresolved commitments |
+| UC05 | Controlled human escalation |
 
-Changing the selected customer clears the chat.
+Orders and support tickets are separate entities. Changing the selected customer clears the chat.
+
+## Current telecom baseline
+
+Until a verified retail milestone replaces it, the app still answers telecom account, ticket, and product questions for `CUST_1001` through `CUST_1006`.
+
+| ID | Current telecom demo starting point |
+|---|---|
+| UC01 | `CUST_1001` · “What is my plan and account status?” |
+| UC02 | `CUST_1001` has two tickets; the app should clarify which one |
+| UC04 | `CUST_1006` · prior full-month credit promise vs current outage policy |
 
 ## Architecture
 
@@ -46,9 +59,10 @@ Details: [docs/architecture.md](docs/architecture.md).
 
 - Python 3.13
 - [uv](https://docs.astral.sh/uv/)
-- Snowflake account with the reviewed POC objects already created
+- Snowflake account with the existing POC roles and telecom objects
 - Named connection `servicing_app` in `~/.snowflake/connections.toml`
 - Credentials stored outside this repository
+- Verified local Olist ZIP and extracted CSVs, kept outside Git
 
 The app session must use:
 
@@ -57,7 +71,9 @@ The app session must use:
 - warehouse `COMPUTE_WH`
 - `USE SECONDARY ROLES NONE`
 
-Streamlit opens that named Snowflake connection with `st.connection("servicing_app", type="snowflake")`. Copy `.env.example` to `.env` only if you need the Cursor Snowflake MCP settings. Do not commit `.env`, `connections.toml`, PAT files, or `.streamlit/secrets.toml`.
+Streamlit opens that named Snowflake connection with `st.connection("servicing_app", type="snowflake")`. Copy `.env.example` to `.env` only if you need the Cursor Snowflake MCP settings. Do not commit `.env`, `connections.toml`, PAT files, `.streamlit/secrets.toml`, raw archives, or extracted CSVs.
+
+Cursor MCP currently authenticates as `ACCOUNTADMIN`. Do not use MCP for further database inspection or development until a restricted `SERVICING_MCP_RO` connection is verified.
 
 ## Setup
 
@@ -65,13 +81,15 @@ Streamlit opens that named Snowflake connection with `st.connection("servicing_a
 uv sync
 ```
 
-Apply SQL only with the reviewed setup role, in this order:
+Existing telecom SQL, kept for rollback:
 
 1. `sql/01_runtime_setup.sql`
 2. `sql/02_data_foundation.sql`
 3. `sql/03_public_search_service.sql`
 
-The current filenames stay as reviewed. Do not rerun the data-foundation script against a live demo unless you intend to replace the synthetic telecom rows.
+Do not rerun the telecom data-foundation script against a live demo unless you intend to replace the synthetic telecom rows. Retail load scripts are not added yet.
+
+The verified Olist ZIP currently lives outside the repo in Downloads. Extracted CSVs are currently in a gitignored local folder. Milestone 2 moves that working copy under ignored `data/` paths.
 
 ## Run
 
@@ -80,8 +98,6 @@ uv run streamlit run streamlit_app.py
 ```
 
 `streamlit_app.py` is the Streamlit entry file. If it is present in the working directory, `uv run streamlit run` is enough.
-
-Demo customers are `CUST_1001` through `CUST_1006`. Isolation pair: `CUST_1001` and `CUST_1002`. Conflict case: `CUST_1006` / `TKT_6001`.
 
 ## Quality checks
 
@@ -92,11 +108,9 @@ uv run pyright
 uv run pytest
 ```
 
-Unit tests cover guardrails and Pydantic contracts. Live retrieval and chat still need the Snowflake runtime.
+Unit tests currently cover telecom guardrails and Pydantic contracts. Live retrieval and chat still need the Snowflake runtime.
 
 ## Layout
-
-The target structure was `src/servicing_agent/` with agent, tools, services, models, tests, SQL, and docs. Files exist only where this telecom increment has working functionality.
 
 ```text
 src/servicing_agent/
@@ -105,7 +119,7 @@ src/servicing_agent/
   tools/                 Customer, ticket, knowledge, and escalation tools
   services/              Snowflake, Cortex AI, Cortex Search
   models/                Pydantic contracts
-sql/                     Reviewed Snowflake setup, data, and Search scripts
+sql/                     Existing Snowflake setup, telecom data, and Search scripts
 tests/unit/              Guardrail and model tests
 docs/                    Requirements, reviews, and architecture notes
 streamlit_app.py         Streamlit entry point
@@ -115,25 +129,26 @@ uv.lock
 .env.example
 ```
 
-Not created yet, because they have no working functionality in this increment:
+Not created yet, because they have no working retail functionality:
 
-- `src/servicing_agent/main.py`
-- `src/servicing_agent/ui/chat.py` (page body stays in `streamlit_app.py`)
-- retail `orders.py` / `order.py`
-- `scripts/`, `evals/`, `data/`, observability modules
-- empty `tests/integration/` and `tests/security/` folders
+- retail order tools and models
+- isolated retail SQL load and validation scripts
+- `scripts/`, `evals/`, and ignored `data/raw/` working copies
+- retail Search service
+- empty placeholder test folders
 
 ## Documentation
 
 | File | Role |
 |---|---|
-| [docs/requirements.md](docs/requirements.md) | Frozen telecom requirements v1.0 |
-| [docs/architecture.md](docs/architecture.md) | Current runtime and component split |
-| [docs/Servicing_Agent_POC_Plan_v2.md](docs/Servicing_Agent_POC_Plan_v2.md) | Working development plan |
+| [docs/requirements.md](docs/requirements.md) | Active retail requirements v2.0 |
+| [docs/Retail_Servicing_Agent_Cursor.md](docs/Retail_Servicing_Agent_Cursor.md) | Approved retail architecture direction |
+| [docs/architecture.md](docs/architecture.md) | Target retail flow and current telecom baseline |
+| [docs/requirements_telecom_v1.md](docs/requirements_telecom_v1.md) | Archived telecom requirements v1.0 |
 | [docs/stage1_runtime_verification.md](docs/stage1_runtime_verification.md) | Snowflake role, Cortex, and Search checks |
 | [docs/data_foundation_review.md](docs/data_foundation_review.md) | Synthetic telecom foundation review |
+| [docs/Servicing_Agent_POC_Plan_v2.md](docs/Servicing_Agent_POC_Plan_v2.md) | Superseded telecom working plan |
 | [docs/Servicing_Agent_Requirements_Draft.md](docs/Servicing_Agent_Requirements_Draft.md) | Superseded draft |
-| [docs/Retail_Servicing_Agent_Cursor.md](docs/Retail_Servicing_Agent_Cursor.md) | Proposed retail follow-on, not adopted |
 
 ## Security notes
 
@@ -142,11 +157,13 @@ Not created yet, because they have no working functionality in this increment:
 - Cortex Search indexes public product and policy text only. Search filters are not authorization.
 - Internal case notes are withheld from customer-facing answers.
 - Escalation is a simulated handoff. It does not mark the original issue resolved.
+- Retail answers must not read telecom tables or the telecom search corpus.
 
 ## Current limitations
 
-- Cursor MCP is still a separate setup path from the app role.
+- The running app and Snowflake data are still telecom.
+- Cursor MCP is still `ACCOUNTADMIN` until a restricted PAT is created by the candidate.
 - Duplicate escalation prevention is select-then-insert, so a concurrent race remains possible.
 - The candidate gold-set evaluation file is not authored yet.
-- Retail ingestion, order tools, and Olist scripts are not part of this working app.
+- Retail ingestion, order tools, synthetic retail support data, and retail Search are not implemented.
 - Salesforce, Agentforce, Agent Script, Service Cloud, and Data 360 remain proposed production options.

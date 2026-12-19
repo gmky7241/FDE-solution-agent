@@ -1,8 +1,10 @@
 # Retail servicing agent | Cursor engineering guide
 
-**Status** — Proposed retail revision to the telecom POC v2. Use this as a working design and review checklist. The repository owner decides which changes to adopt. This document does not establish that retail ingestion, agent code, Salesforce access or tests exist.
+**Status** — Approved retail architecture direction as of 19 Dec 2026. The active requirements source is [requirements.md](requirements.md) v2.0. This guide remains subject to candidate implementation decisions. It does not establish that retail ingestion, retail agent code, Salesforce access, or retail tests exist. The current running app and Snowflake objects are still the telecom baseline.
 
 ## Start here in Cursor
+
+The paste block below is historical review guidance from before the retail domain was approved. Follow [requirements.md](requirements.md) v2.0 and `.cursor/rules/development.mdc` for current work.
 
 Save this file under docs/. Paste the following into Cursor Plan mode.
 
