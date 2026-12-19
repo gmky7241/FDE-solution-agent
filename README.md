@@ -87,16 +87,19 @@ Existing telecom SQL, kept for rollback:
 2. `sql/02_data_foundation.sql`
 3. `sql/03_public_search_service.sql`
 
-Do not rerun the telecom data-foundation script against a live demo unless you intend to replace the synthetic telecom rows. Retail load scripts are not added yet.
+Do not rerun the telecom data-foundation script against a live demo unless you intend to replace the synthetic telecom rows.
+
+Retail ingestion SQL and scripts are prepared for review in [docs/retail_ingestion.md](docs/retail_ingestion.md). They have not been executed. Use a reviewed setup connection, not `servicing_app` and not Cursor MCP.
 
 Prepare and validate the verified local Olist files. Do not download a replacement dataset.
 
 ```bash
 uv run python scripts/prepare_olist_data.py
 uv run python scripts/validate_olist.py
+uv run python scripts/preflight_olist_load.py
 ```
 
-`prepare_olist_data.py` copies the verified ZIP into ignored `data/raw/` and extracts CSVs into ignored `data/processed/olist-brazilian-ecommerce/`. The original Downloads archive is left in place. `validate_olist.py` writes `data/processed/olist_validation_report.json` and does not call Snowflake.
+`prepare_olist_data.py` copies the verified ZIP into ignored `data/raw/` and extracts CSVs into ignored `data/processed/olist-brazilian-ecommerce/`. The original Downloads archive is left in place. `validate_olist.py` writes `data/processed/olist_validation_report.json`, does not call Snowflake, and exits nonzero when validation fails. `preflight_olist_load.py` is required before any later retail load: it reruns validation and fails if dataset integrity tests fail or are skipped.
 
 ## Run
 
@@ -115,7 +118,7 @@ uv run pyright
 uv run pytest
 ```
 
-Unit tests cover telecom guardrails and Pydantic contracts. Dataset integrity tests run when the local Olist working copies are present. Live retrieval and chat still need the Snowflake runtime.
+Unit tests cover telecom guardrails and Pydantic contracts. Dataset integrity tests skip when the local Olist working copies are absent, unless `REQUIRE_OLIST_DATA=1` is set. Live retrieval and chat still need the Snowflake runtime.
 
 ## Layout
 
@@ -126,10 +129,11 @@ src/servicing_agent/
   tools/                 Customer, ticket, knowledge, and escalation tools
   services/              Snowflake, Cortex AI, Cortex Search
   models/                Pydantic contracts
-sql/                     Existing Snowflake setup, telecom data, and Search scripts
-scripts/                 Local Olist prepare and validation scripts
-tests/unit/              Guardrail and model tests
+sql/                     Telecom setup plus retail ingestion, views, reconciliation, and rollback
+scripts/                 Local Olist prepare, validation, preflight, load, and reconciliation
+tests/unit/              Guardrail, model, and retail SQL contract tests
 tests/data/              Local Olist integrity tests
+tests/integration/       Optional retail Snowflake reconciliation tests
 docs/                    Requirements, reviews, and architecture notes
 data/raw/                Ignored verified Olist ZIP working copy
 data/processed/          Ignored extracted CSVs and validation report
@@ -143,7 +147,6 @@ uv.lock
 Not created yet, because they have no working retail functionality:
 
 - retail order tools and models
-- isolated retail SQL load and validation scripts
 - `evals/`
 - retail Search service
 - empty placeholder test folders
@@ -155,6 +158,7 @@ Not created yet, because they have no working retail functionality:
 | [docs/requirements.md](docs/requirements.md) | Active retail requirements v2.0 |
 | [docs/Retail_Servicing_Agent_Cursor.md](docs/Retail_Servicing_Agent_Cursor.md) | Approved retail architecture direction |
 | [docs/architecture.md](docs/architecture.md) | Target retail flow and current telecom baseline |
+| [docs/retail_ingestion.md](docs/retail_ingestion.md) | Reviewed Milestone 3 load, reconciliation, and rollback steps |
 | [docs/requirements_telecom_v1.md](docs/requirements_telecom_v1.md) | Archived telecom requirements v1.0 |
 | [docs/stage1_runtime_verification.md](docs/stage1_runtime_verification.md) | Snowflake role, Cortex, and Search checks |
 | [docs/data_foundation_review.md](docs/data_foundation_review.md) | Synthetic telecom foundation review |
@@ -176,5 +180,5 @@ Not created yet, because they have no working retail functionality:
 - Cursor MCP is still `ACCOUNTADMIN` until a restricted PAT is created by the candidate.
 - Duplicate escalation prevention is select-then-insert, so a concurrent race remains possible.
 - The candidate gold-set evaluation file is not authored yet.
-- Retail ingestion, order tools, synthetic retail support data, and retail Search are not implemented.
+- Retail ingestion SQL is prepared but not executed. Order tools, synthetic retail support data, and retail Search are not implemented.
 - Salesforce, Agentforce, Agent Script, Service Cloud, and Data 360 remain proposed production options.

@@ -213,23 +213,39 @@ def validate(processed_dir: Path = PROCESSED_DIR, raw_zip: Path = RAW_ZIP) -> di
     product_ids = [row["product_id"] for row in products]
     seller_ids = [row["seller_id"] for row in sellers]
     review_ids = [row["review_id"] for row in reviews]
+    review_id_counts = Counter(review_ids)
     item_keys = [(row["order_id"], row["order_item_id"]) for row in items]
     payment_keys = [(row["order_id"], row["payment_sequential"]) for row in payments]
+    excess_duplicate_review_rows = len(review_ids) - len(review_id_counts)
+    distinct_repeated_review_ids = sum(1 for count in review_id_counts.values() if count > 1)
 
     duplicates = {
         "customer_id": len(customer_ids) - len(set(customer_ids)),
         "order_id": len(order_ids) - len(set(order_ids)),
         "product_id": len(product_ids) - len(set(product_ids)),
         "seller_id": len(seller_ids) - len(set(seller_ids)),
-        "review_id": len(review_ids) - len(set(review_ids)),
+        "review_id_excess_rows": excess_duplicate_review_rows,
         "order_item_key": len(item_keys) - len(set(item_keys)),
         "order_payment_key": len(payment_keys) - len(set(payment_keys)),
     }
     report["duplicates"] = duplicates
-    if duplicates["review_id"]:
-        discrepancies.append(f"review_id is not unique: {duplicates['review_id']} duplicate values")
+    report["review_id_duplicates"] = {
+        "excess_duplicate_rows": excess_duplicate_review_rows,
+        "distinct_repeated_review_ids": distinct_repeated_review_ids,
+        "max_rows_per_review_id": max(review_id_counts.values(), default=0),
+        "note": (
+            "excess_duplicate_rows is len(review_ids) - distinct review_id count. "
+            "distinct_repeated_review_ids counts identifiers that appear more than once."
+        ),
+    }
+    if excess_duplicate_review_rows:
+        discrepancies.append(
+            "review_id is not unique: "
+            f"{excess_duplicate_review_rows} excess duplicate rows across "
+            f"{distinct_repeated_review_ids} repeated review_id values"
+        )
     for key, count in duplicates.items():
-        if key != "review_id" and count:
+        if key != "review_id_excess_rows" and count:
             discrepancies.append(f"Unexpected duplicate {key}: {count}")
 
     customer_by_id = {row["customer_id"]: row["customer_unique_id"] for row in customers}
@@ -405,7 +421,8 @@ def validate(processed_dir: Path = PROCESSED_DIR, raw_zip: Path = RAW_ZIP) -> di
         "review_rows": len(reviews),
         "orders_with_reviews": len(scores_by_order),
         "negative_review_rows_score_le_2": negative_reviews,
-        "duplicate_review_ids": duplicates["review_id"],
+        "excess_duplicate_review_rows": excess_duplicate_review_rows,
+        "distinct_repeated_review_ids": distinct_repeated_review_ids,
         "mean_score_ontime": observed["mean_score_ontime"],
         "mean_score_late": observed["mean_score_late"],
     }
@@ -719,6 +736,8 @@ def main() -> None:
     print(f"discrepancies={len(report['discrepancies'])}")
     for item in report["discrepancies"]:
         print(f"discrepancy: {item}")
+    if not report["ok"]:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

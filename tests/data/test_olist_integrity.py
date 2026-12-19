@@ -1,12 +1,23 @@
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from prepare_olist_data import EXPECTED_SHA256, PROCESSED_DIR, RAW_ZIP
 from validate_olist import REFERENCE_COUNTS, validate
 
+DATA_MISSING = not RAW_ZIP.is_file() or not PROCESSED_DIR.is_dir()
+REQUIRE_OLIST_DATA = os.environ.get("REQUIRE_OLIST_DATA") == "1"
+
+if DATA_MISSING and REQUIRE_OLIST_DATA:
+    pytest.fail(
+        "Local Olist working copies are required for ingestion preflight",
+        pytrace=False,
+    )
+
 pytestmark = pytest.mark.skipif(
-    not RAW_ZIP.is_file() or not PROCESSED_DIR.is_dir(),
+    DATA_MISSING,
     reason="Local Olist working copies are required for dataset integrity tests",
 )
 
@@ -44,7 +55,10 @@ def test_required_keys_and_joins(report: dict):
 
 
 def test_review_ids_are_not_assumed_unique(report: dict):
-    assert report["duplicates"]["review_id"] > 0
+    duplicates = report["review_id_duplicates"]
+    assert duplicates["excess_duplicate_rows"] == 814
+    assert duplicates["distinct_repeated_review_ids"] == 789
+    assert duplicates["excess_duplicate_rows"] != duplicates["distinct_repeated_review_ids"]
 
 
 def test_delivery_and_review_aggregations(report: dict):

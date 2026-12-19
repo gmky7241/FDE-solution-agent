@@ -36,7 +36,7 @@ Orders and support tickets remain separate. An order can be delivered while a re
 | `src/servicing_agent/tools/` | Customer, ticket, knowledge, escalation | Add order tools; keep tickets separate from orders |
 | `src/servicing_agent/services/` | Snowflake session checks, `AI_COMPLETE`, Cortex Search | Reuse; point Search at an isolated retail public corpus |
 | `src/servicing_agent/models/` | Telecom account and ticket contracts | Add retail customer, order, and support contracts |
-| `sql/` | Telecom roles, foundation, and Search | Add isolated retail load/validation scripts; keep existing files |
+| `sql/` | Telecom roles, foundation, and Search | Retail setup, views, reconciliation, and rollback live in `sql/04`–`sql/07`; keep existing files |
 
 `streamlit_app.py` stays at the repository root so Streamlit can rerun the page script directly.
 
@@ -51,7 +51,8 @@ Retail retrieval must not read telecom `CORE` tables. Telecom Search must not be
 - Target transaction source: verified local Olist files under ignored `data/raw/` and `data/processed/`, later loaded into isolated retail Snowflake objects.
 - Target support source: labeled synthetic tickets, transcripts, and case notes linked to Olist customers and orders.
 - Current Snowflake foundation: labeled synthetic telecom schema in `SERVICING_POC_DB.CORE`, `SEARCH`, and `APP`. See [data_foundation_review.md](data_foundation_review.md).
-- Local dataset checks: `scripts/prepare_olist_data.py` and `scripts/validate_olist.py`.
+- Local dataset checks: `scripts/prepare_olist_data.py`, `scripts/validate_olist.py`, and `scripts/preflight_olist_load.py`.
+- Prepared retail load path: staging tables in `RAW_RETAIL`, published source tables, and `RETAIL` views. See [retail_ingestion.md](retail_ingestion.md).
 
 ## Out of this increment
 
