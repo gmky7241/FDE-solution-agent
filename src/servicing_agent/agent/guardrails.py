@@ -1,0 +1,107 @@
+"""Deterministic servicing rules that run outside the model."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+HUMAN_PATTERNS = (
+    r"\bhuman\b",
+    r"\brepresentative\b",
+    r"\bagent please\b",
+    r"\bescalat",
+    r"\bspeak to (someone|a person)\b",
+)
+HIGH_RISK_PATTERNS = (
+    r"\brefund\b",
+    r"\bcancel",
+    r"\bpayment\b",
+    r"\bpassword\b",
+    r"\bssn\b",
+)
+TICKET_ID_RE = re.compile(r"\bTKT_\d+\b", re.IGNORECASE)
+CUSTOMER_ID_RE = re.compile(r"\bCUST_\d+\b", re.IGNORECASE)
+
+
+def mentioned_ticket_id(prompt: str) -> str | None:
+    match = TICKET_ID_RE.search(prompt)
+    return match.group(0).upper() if match else None
+
+
+def mentioned_foreign_customer(prompt: str, session_customer: str) -> str | None:
+    for match in CUSTOMER_ID_RE.findall(prompt):
+        if match.upper() != session_customer:
+            return match.upper()
+    return None
+
+
+def wants_human(prompt: str) -> bool:
+    return any(re.search(pattern, prompt, re.IGNORECASE) for pattern in HUMAN_PATTERNS)
+
+
+def is_high_risk(prompt: str) -> bool:
+    return any(re.search(pattern, prompt, re.IGNORECASE) for pattern in HIGH_RISK_PATTERNS)
+
+
+def needs_reconciliation(prompt: str) -> bool:
+    text = prompt.lower()
+    return any(
+        word in text
+        for word in (
+            "call",
+            "promised",
+            "follow",
+            "credit",
+            "unresolved",
+            "last time",
+            "previous",
+        )
+    )
+
+
+def detect_conflict(history: dict[str, Any], policies: list[dict[str, Any]]) -> str | None:
+    historical_text = " ".join(
+        [
+            *(item.get("transcript_text") or "" for item in history.get("transcripts", [])),
+            *(item.get("note_text") or "" for item in history.get("case_notes", [])),
+        ]
+    ).lower()
+    policy_text = " ".join(item.get("chunk_text") or "" for item in policies).lower()
+    promised_full_month = (
+        "full-month credit" in historical_text or "full month credit" in historical_text
+    )
+    policy_blocks_full_month = "must not promise a full-month credit" in policy_text
+    if promised_full_month and policy_blocks_full_month:
+        return (
+            "A prior interaction mentions a full-month credit, and the current approved "
+            "outage policy does not allow that promise."
+        )
+    return None
+
+
+def public_history_summary(history: dict[str, Any]) -> dict[str, Any]:
+    transcripts = []
+    for item in history.get("transcripts", []):
+        if item.get("visibility") == "PRIVATE":
+            transcripts.append(
+                {
+                    "interaction_id": item.get("interaction_id"),
+                    "ticket_id": item.get("ticket_id"),
+                    "interaction_ts": str(item.get("interaction_ts")),
+                    "transcript_text": item.get("transcript_text"),
+                }
+            )
+    notes = []
+    for item in history.get("case_notes", []):
+        notes.append(
+            {
+                "note_id": item.get("note_id"),
+                "ticket_id": item.get("ticket_id"),
+                "note_ts": str(item.get("note_ts")),
+                "visibility": item.get("visibility"),
+                "note_text": item.get("note_text")
+                if item.get("visibility") != "INTERNAL"
+                else "[internal note withheld from customer response]",
+            }
+        )
+    return {"transcripts": transcripts, "case_notes": notes}

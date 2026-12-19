@@ -1,0 +1,66 @@
+# Secrets and local credentials
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+.streamlit/secrets.toml.bak
+connections.toml
+**/connections.toml
+pat.token
+**/pat.token
+*.pem
+*.p8
+*.key
+kaggle.json
+.kaggle/
+.snowflake/
+
+# Local Python environments and packaging
+.venv/
+venv/
+.envrc
+dist/
+build/
+*.egg-info/
+.eggs/
+pip-wheel-metadata/
+
+# Caches and test artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.pyright/
+.pytype/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+.cache/
+.hypothesis/
+
+# Local datasets and generated data
+docs/olist-brazilian-ecommerce/
+data/raw/
+data/processed/
+*.zip
+*.parquet
+
+# OS and editor leftovers
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Logs
+*.log
+logs/
+
+# Streamlit agent skills (environment-specific symlinks)
+.agents/skills/developing-with-streamlit

@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "snowflake": {
+      "url": "${env:SNOWFLAKE_MCP_SERVER_URL}",
+      "headers": {
+        "Authorization": "Bearer ${env:SNOWFLAKE_PAT_TOKEN}",
+        "X-Snowflake-Authorization-Token-Type": "PROGRAMMATIC_ACCESS_TOKEN"
+      }
+    }
+  }
+}

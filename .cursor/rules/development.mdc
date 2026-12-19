@@ -1,0 +1,19 @@
+---
+description: Servicing Agent development guidelines
+alwaysApply: true
+---
+
+- Follow the frozen reviewed requirements in docs/requirements.md (v1.0). docs/Servicing_Agent_Requirements_Draft.md and the earlier reconstructed requirements text are superseded.
+- Use docs/Servicing_Agent_POC_Plan_v2.md as the working development plan. Do not implement application stages until the data foundation and Stage 1 runtime checks are complete.
+- Prefer simple, maintainable solutions over unnecessary abstractions.
+- Do not introduce new frameworks without justification. Keep the stack to Python, Snowflake SQL, Cortex AI, Cortex Search, and Streamlit unless a later reviewed decision changes it.
+- Consult official documentation and Context7 when verifying APIs.
+- Use relevant installed skills when reviewing their respective components.
+- Do not invent Snowflake schemas, API methods, or test results.
+- Never expose credentials or commit secrets.
+- Enforce customer-level authorization outside the LLM.
+- Explain architectural trade-offs before recommending changes.
+- Make small, reviewable changes.
+- Flag failures and limitations honestly.
+- Do not claim implementation success without verification.
+- Keep Salesforce, Agentforce, Agent Script, Service Cloud, and Data 360 as proposed production options unless a later reviewed decision authorizes a narrow spike.
