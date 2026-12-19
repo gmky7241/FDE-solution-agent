@@ -62,7 +62,7 @@ Details: [docs/architecture.md](docs/architecture.md).
 - Snowflake account with the existing POC roles and telecom objects
 - Named connection `servicing_app` in `~/.snowflake/connections.toml`
 - Credentials stored outside this repository
-- Verified local Olist ZIP and extracted CSVs, kept outside Git
+- Verified local Olist ZIP and extracted CSVs under ignored `data/raw/` and `data/processed/`
 
 The app session must use:
 
@@ -89,7 +89,14 @@ Existing telecom SQL, kept for rollback:
 
 Do not rerun the telecom data-foundation script against a live demo unless you intend to replace the synthetic telecom rows. Retail load scripts are not added yet.
 
-The verified Olist ZIP currently lives outside the repo in Downloads. Extracted CSVs are currently in a gitignored local folder. Milestone 2 moves that working copy under ignored `data/` paths.
+Prepare and validate the verified local Olist files. Do not download a replacement dataset.
+
+```bash
+uv run python scripts/prepare_olist_data.py
+uv run python scripts/validate_olist.py
+```
+
+`prepare_olist_data.py` copies the verified ZIP into ignored `data/raw/` and extracts CSVs into ignored `data/processed/olist-brazilian-ecommerce/`. The original Downloads archive is left in place. `validate_olist.py` writes `data/processed/olist_validation_report.json` and does not call Snowflake.
 
 ## Run
 
@@ -108,7 +115,7 @@ uv run pyright
 uv run pytest
 ```
 
-Unit tests currently cover telecom guardrails and Pydantic contracts. Live retrieval and chat still need the Snowflake runtime.
+Unit tests cover telecom guardrails and Pydantic contracts. Dataset integrity tests run when the local Olist working copies are present. Live retrieval and chat still need the Snowflake runtime.
 
 ## Layout
 
@@ -120,8 +127,12 @@ src/servicing_agent/
   services/              Snowflake, Cortex AI, Cortex Search
   models/                Pydantic contracts
 sql/                     Existing Snowflake setup, telecom data, and Search scripts
+scripts/                 Local Olist prepare and validation scripts
 tests/unit/              Guardrail and model tests
+tests/data/              Local Olist integrity tests
 docs/                    Requirements, reviews, and architecture notes
+data/raw/                Ignored verified Olist ZIP working copy
+data/processed/          Ignored extracted CSVs and validation report
 streamlit_app.py         Streamlit entry point
 pyproject.toml
 uv.lock
@@ -133,7 +144,7 @@ Not created yet, because they have no working retail functionality:
 
 - retail order tools and models
 - isolated retail SQL load and validation scripts
-- `scripts/`, `evals/`, and ignored `data/raw/` working copies
+- `evals/`
 - retail Search service
 - empty placeholder test folders
 

@@ -48,10 +48,11 @@ Retail retrieval must not read telecom `CORE` tables. Telecom Search must not be
 
 ## Data
 
-- Target transaction source: verified local Olist files, loaded into isolated retail Snowflake objects.
+- Target transaction source: verified local Olist files under ignored `data/raw/` and `data/processed/`, later loaded into isolated retail Snowflake objects.
 - Target support source: labeled synthetic tickets, transcripts, and case notes linked to Olist customers and orders.
 - Current Snowflake foundation: labeled synthetic telecom schema in `SERVICING_POC_DB.CORE`, `SEARCH`, and `APP`. See [data_foundation_review.md](data_foundation_review.md).
+- Local dataset checks: `scripts/prepare_olist_data.py` and `scripts/validate_olist.py`.
 
 ## Out of this increment
 
-Salesforce, Agentforce, a CLI entry point, and a separate evaluation harness remain later decisions. Target folders such as `scripts/`, `evals/`, and `data/` are added only when that functionality exists.
+Salesforce, Agentforce, a CLI entry point, and a separate evaluation harness remain later decisions. `evals/` is added only when that functionality exists.

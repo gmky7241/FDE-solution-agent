@@ -1,7 +1,7 @@
 [project]
 name = "servicing-agent"
 version = "0.1.0"
-description = "Telecom servicing agent POC using Snowflake, Cortex, and Streamlit."
+description = "Retail servicing agent POC using Olist, Snowflake, Cortex, and Streamlit."
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
 dependencies = [
@@ -24,11 +24,12 @@ build-backend = "uv_build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["scripts"]
 
 [tool.ruff]
 target-version = "py313"
 line-length = 100
-src = ["src", "tests"]
+src = ["src", "scripts", "tests"]
 
 [tool.ruff.lint]
 extend-select = ["I"]
@@ -37,7 +38,8 @@ extend-select = ["I"]
 known-first-party = ["servicing_agent"]
 
 [tool.pyright]
-include = ["src", "streamlit_app.py", "tests"]
+include = ["src", "scripts", "streamlit_app.py", "tests"]
+extraPaths = ["scripts"]
 pythonVersion = "3.13"
 typeCheckingMode = "standard"
 venvPath = "."
