@@ -62,20 +62,34 @@ def test_review_content_waits_for_answer_timestamp():
     assert review_content_visible(None, datetime(2018, 4, 1, 12, 0, 0)) is False
 
 
-def test_missing_delivery_timestamp_stays_unknown():
-    row = {
+def test_identical_visible_histories_ignore_future_delivery_outcomes():
+    as_of = datetime(2018, 4, 1, 12, 0, 0)
+    future_delivery = dict(B_ORDER)
+    missing_delivery = {**B_ORDER, "order_delivered_customer_date": None}
+    assert visible_progress(future_delivery, as_of) == visible_progress(missing_delivery, as_of)
+    assert visible_progress(future_delivery, as_of) == "in_transit"
+    session = RetailSession(customer_unique_id=B_ORDER["customer_unique_id"], as_of=as_of)
+    visible_future = _visible_order_row(future_delivery, session)
+    visible_missing = _visible_order_row(missing_delivery, session)
+    assert visible_future is not None and visible_missing is not None
+    assert visible_future.visible_progress == visible_missing.visible_progress
+    assert visible_future.delivery_visible is False
+    assert visible_missing.delivery_visible is False
+    assert visible_future.chronology_flags == visible_missing.chronology_flags
+
+
+def test_chronology_flags_ignore_future_delivery():
+    as_of = datetime(2018, 4, 1, 12, 0, 0)
+    future_inconsistent = {
         **B_ORDER,
-        "order_delivered_customer_date": None,
-        "order_delivered_carrier_date": datetime(2017, 11, 30, 18, 12, 23),
-        "order_purchase_timestamp": datetime(2017, 11, 28, 17, 44, 7),
-        "order_approved_at": datetime(2017, 11, 28, 17, 56, 40),
+        "order_delivered_customer_date": datetime(2018, 4, 17, 21, 34, 51),
+        "order_delivered_carrier_date": datetime(2018, 4, 20, 0, 0, 0),
     }
-    assert visible_progress(row, datetime(2018, 1, 1, 0, 0, 0)) == "delivery_unknown"
-
-
-def test_chronology_flags_inconsistent_delivery():
-    row = {
+    visible_inconsistent = {
         **B_ORDER,
         "order_delivered_customer_date": datetime(2018, 3, 1, 0, 0, 0),
     }
-    assert "delivered_before_purchase" in chronology_flags(row)
+    assert chronology_flags(future_inconsistent, as_of) == []
+    assert "delivered_before_purchase" in chronology_flags(
+        visible_inconsistent, datetime(2018, 3, 5, 0, 0, 0)
+    )

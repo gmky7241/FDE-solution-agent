@@ -159,6 +159,7 @@ Not created yet, because they have no working retail functionality:
 | [docs/architecture.md](docs/architecture.md) | Target retail flow and current telecom baseline |
 | [docs/retail_ingestion.md](docs/retail_ingestion.md) | Reviewed Milestone 3 load, reconciliation, and rollback steps |
 | [docs/retail_retrieval.md](docs/retail_retrieval.md) | Milestone 4 retail retrieval tools, grants, and verification |
+| [docs/retail_support_knowledge_plan.md](docs/retail_support_knowledge_plan.md) | Milestone 5 support history and public knowledge plan |
 | [docs/requirements_telecom_v1.md](docs/requirements_telecom_v1.md) | Archived telecom requirements v1.0 |
 | [docs/stage1_runtime_verification.md](docs/stage1_runtime_verification.md) | Snowflake role, Cortex, and Search checks |
 | [docs/data_foundation_review.md](docs/data_foundation_review.md) | Synthetic telecom foundation review |

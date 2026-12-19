@@ -120,8 +120,8 @@ def test_demo_retrieval_replay_and_isolation():
             conn, _session("F", datetime(2018, 1, 1, 0, 0, 0)), ORDERS["F"]
         )
         assert isinstance(details_f, OrderSummary)
-        assert details_f.delivery_timestamp_missing is True
-        assert details_f.visible_progress == "delivery_unknown"
+        assert details_f.delivery_visible is False
+        assert details_f.visible_progress == "in_transit"
         assert details_f.order_delivered_customer_date is None
 
         foreign = get_order_details(conn, _session("A", after_a), ORDERS["B"])

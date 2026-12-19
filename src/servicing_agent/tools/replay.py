@@ -26,11 +26,11 @@ def visible_timestamp(value: Any, as_of: datetime) -> datetime | None:
     return parsed
 
 
-def chronology_flags(row: dict[str, Any]) -> list[str]:
-    purchase = as_datetime(row.get("order_purchase_timestamp"))
-    approved = as_datetime(row.get("order_approved_at"))
-    carrier = as_datetime(row.get("order_delivered_carrier_date"))
-    delivered = as_datetime(row.get("order_delivered_customer_date"))
+def chronology_flags(row: dict[str, Any], as_of: datetime) -> list[str]:
+    purchase = visible_timestamp(row.get("order_purchase_timestamp"), as_of)
+    approved = visible_timestamp(row.get("order_approved_at"), as_of)
+    carrier = visible_timestamp(row.get("order_delivered_carrier_date"), as_of)
+    delivered = visible_timestamp(row.get("order_delivered_customer_date"), as_of)
     flags: list[str] = []
     if purchase and approved and approved < purchase:
         flags.append("approved_before_purchase")
@@ -50,11 +50,8 @@ def visible_progress(row: dict[str, Any], as_of: datetime) -> str | None:
     delivered = visible_timestamp(row.get("order_delivered_customer_date"), as_of)
     carrier = visible_timestamp(row.get("order_delivered_carrier_date"), as_of)
     approved = visible_timestamp(row.get("order_approved_at"), as_of)
-    source_delivered = as_datetime(row.get("order_delivered_customer_date"))
     if delivered:
         return "delivered"
-    if source_delivered is None and carrier:
-        return "delivery_unknown"
     if carrier:
         return "in_transit"
     if approved:

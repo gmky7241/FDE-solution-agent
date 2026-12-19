@@ -44,7 +44,7 @@ class OrderSummary(BaseModel):
     order_delivered_carrier_date: datetime | None
     order_delivered_customer_date: datetime | None
     order_estimated_delivery_date: datetime | None
-    delivery_timestamp_missing: bool
+    delivery_visible: bool
     overdue_days: int | None
     delivery_delay_days: int | None
     chronology_flags: list[str] = Field(default_factory=list)
@@ -81,6 +81,9 @@ class PaymentSummary(BaseModel):
     payment_count: int
     payment_total: Decimal
     payment_types: str | None
+    record_kind: Literal["historical_order_payment"] = "historical_order_payment"
+    payment_timestamp_available: Literal[False] = False
+    clearing_or_refund_inferred: Literal[False] = False
     data_origin: str = "OLIST"
 
 

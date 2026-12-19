@@ -23,12 +23,13 @@ Unauthorized and nonexistent order IDs return the same unavailable order result.
 - Future approval, carrier, and delivery timestamps are hidden.
 - `SOURCE_ORDER_STATUS` and the view's final `DELIVERY_DELAY_DAYS` are not returned.
 - Overdue days use the replay date and the estimated delivery date while delivery is not yet visible.
-- A missing delivery timestamp returns `delivery_unknown` after a visible carrier handoff.
+- Visible progress uses only milestones at or before `as_of`. A future delivery timestamp and a missing delivery timestamp produce the same pre-delivery progress.
+- After a visible carrier handoff and before a visible customer delivery, progress is `in_transit`.
 - Review score and comment text stay hidden until `REVIEW_ANSWER_TIMESTAMP`.
 - Profile location and order counts use only orders visible at `as_of`.
 - Inconsistent milestone order is reported in `chronology_flags`.
 
-Olist payments have no separate payment timestamp. Payment summaries are shown only for orders already visible at `as_of`.
+Olist payments have no payment timestamp. Payment summaries are historical order-level payment records for orders already visible at `as_of`. They do not show when a payment cleared, and they do not prove that a refund occurred.
 
 ## Grants
 
