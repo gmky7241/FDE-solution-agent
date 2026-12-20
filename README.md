@@ -4,7 +4,7 @@ Local proof of concept for enterprise customer servicing.
 
 On branch `enterprise/maple-payments`, the selected target domain is Maple Payments. Active enterprise requirements are in [docs/enterprise_requirements.md](docs/enterprise_requirements.md). Retail requirements remain in [docs/requirements.md](docs/requirements.md) (v2.0) as the rollback path.
 
-The current running application is still the retail Streamlit chat. It uses `run_retail_turn`, the six verified demo customers, and a visible replay clock. Telecom objects, tools, the retail implementation, and `SERVICING_POC_DB` remain in place for rollback. Do not rewrite Streamlit or the orchestrator during enterprise identity, retrieval, and knowledge preparation.
+The current running application is Maple Payments Customer Support. It uses `run_enterprise_turn`, six verified demo sessions, and reporter-scoped ticket access. The retail Streamlit chat remains at `retail_streamlit_app.py`. Telecom objects, tools, the retail implementation, and `SERVICING_POC_DB` remain in place for rollback. Maple Cortex Search was activated for verification and is currently suspended.
 
 The approved retail architecture direction is [docs/Retail_Servicing_Agent_Cursor.md](docs/Retail_Servicing_Agent_Cursor.md). Telecom requirements v1.0 are archived in [docs/requirements_telecom_v1.md](docs/requirements_telecom_v1.md).
 
@@ -33,9 +33,22 @@ Locked retail use cases:
 
 Orders and support tickets are separate entities. Changing the selected customer clears the chat.
 
-## Current retail demo
+## Current Maple demo
 
-The Streamlit page now uses the retail session customer, replay clock, and `run_retail_turn`.
+The Streamlit page uses simulated Maple sessions, reporter-scoped tickets, and `run_enterprise_turn`. Demo Controls stay collapsed. Ticket status is the dataset snapshot.
+
+| Session | Organization |
+|---|---|
+| ACC-002 / USER-004 | GlobalCommerce Solutions |
+| ACC-001 / USER-003 | TechFlow Payments Inc |
+| ACC-001 / USER-061 | TechFlow Payments Inc |
+| ACC-008 / USER-056 | MercadoPay |
+| ACC-129139 / USER-206959 | Bishop Ceramics LLC |
+| ACC-013 / USER-059 | Vantara |
+
+## Retail rollback demo
+
+Run `uv run streamlit run retail_streamlit_app.py` for the preserved retail chat. It uses the retail session customer, replay clock, and `run_retail_turn`.
 
 | Customer | Default replay time |
 |---|---|
@@ -114,7 +127,7 @@ uv run python scripts/preflight_olist_load.py
 uv run streamlit run streamlit_app.py
 ```
 
-`streamlit_app.py` is the Streamlit entry file. If it is present in the working directory, `uv run streamlit run` is enough.
+`streamlit_app.py` is the Maple Streamlit entry file. Retail rollback uses `retail_streamlit_app.py`.
 
 ## Quality checks
 
@@ -131,6 +144,9 @@ uv run pytest
 REQUIRE_RETAIL_APP=1 REQUIRE_SUPPORT_APP=1 uv run pytest -q -rs tests/integration/test_retail_retrieval.py tests/integration/test_support_retrieval.py
 REQUIRE_RETAIL_AGENT=1 uv run pytest -q tests/integration/test_retail_agent_live.py
 REQUIRE_ENTERPRISE_APP=1 uv run pytest -q -rs tests/integration/test_enterprise_retrieval.py
+REQUIRE_ENTERPRISE_APP=1 REQUIRE_ENTERPRISE_SEARCH=1 uv run pytest -q -rs tests/integration/test_enterprise_retrieval.py
+uv run python scripts/verify_enterprise_agent.py
+uv run python scripts/verify_enterprise_rag.py
 ```
 
 ### Non-preset generalization checks
@@ -179,7 +195,8 @@ data/processed/          Ignored extracted CSVs and validation report
 data/synthetic/          Candidate-authored support fixture templates
 knowledge/               Candidate-authored policy and product-guide templates
 evals/                   Blank scenario and expected-outcome templates
-streamlit_app.py         Streamlit entry point
+streamlit_app.py         Maple Streamlit entry point
+retail_streamlit_app.py  Retail rollback Streamlit entry point
 pyproject.toml
 uv.lock
 .python-version
@@ -199,6 +216,8 @@ Not created yet, because candidate business content is still pending:
 | [docs/enterprise_ingestion.md](docs/enterprise_ingestion.md) | Isolated Maple Snowflake ingestion, reconciliation, and rollback |
 | [docs/enterprise_retrieval.md](docs/enterprise_retrieval.md) | Enterprise session identity, reporter-scoped tools, and verification |
 | [docs/enterprise_knowledge_inventory.md](docs/enterprise_knowledge_inventory.md) | Public Maple knowledge inventory and deferred Search preparation |
+| [docs/enterprise_knowledge_allowlist.md](docs/enterprise_knowledge_allowlist.md) | Reviewed Maple article allowlist and exclusions |
+| [docs/enterprise_search_activation.md](docs/enterprise_search_activation.md) | Maple Cortex Search activation, cost monitoring, suspension, and resume |
 | [docs/enterprise_demo_candidates.md](docs/enterprise_demo_candidates.md) | Verified demonstration account and user candidates |
 | [docs/enterprise_maple_profile.md](docs/enterprise_maple_profile.md) | Verified local Maple Payments data profile |
 | [docs/requirements.md](docs/requirements.md) | Retail requirements v2.0, preserved as rollback |
@@ -231,4 +250,6 @@ Not created yet, because candidate business content is still pending:
 - Support history and approved policy text are still pending candidate-authored content.
 - No real queue, close workflow, refund, payment mutation or cancellation is implemented. Receipts are scoped to the replay that created them. A duplicate at another replay is not returned or recreated.
 - Retail Search is created only after approved public documents are loaded.
+- Maple Cortex Search is suspended after verification. Resume it before a Search demonstration.
+- Direct Maple knowledge lookup uses the reviewed allowlist. Search uses the same allowlist.
 - Salesforce, Agentforce, Agent Script, Service Cloud, and Data 360 remain proposed production options.

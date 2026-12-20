@@ -21,7 +21,7 @@ CUSTOMER_A = "8d50f5eadf50201ccdcedfb9e2ac8455"
 CUSTOMER_B = "7c9413ff10fed052fb495b0ad0cec637"
 ORDER_A = "d3582fd5ccccd9cb229a63dfb417c86f"
 ORDER_B = "a3ba21f961c9d61f7502766974371616"
-APP_PATH = Path(__file__).resolve().parents[2] / "streamlit_app.py"
+APP_PATH = Path(__file__).resolve().parents[2] / "retail_streamlit_app.py"
 
 
 def _order(order_id: str, customer_id: str) -> OrderSummary:

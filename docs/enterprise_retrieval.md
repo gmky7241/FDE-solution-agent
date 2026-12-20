@@ -1,6 +1,6 @@
 # Maple enterprise retrieval runbook
 
-Status: Milestone 4 identity and reporter-scoped retrieval tools are implemented against `ENTERPRISE_SERVICING_DB`. Streamlit and the orchestrator remain on the retail rollback path.
+Status: Milestone 4 identity and reporter-scoped retrieval tools remain in place. Maple orchestration and Streamlit now call those tools. Retail rollback stays on `retail_streamlit_app.py`.
 
 Retail tools, `SERVICING_APP_ROLE`, and `SERVICING_POC_DB` are unchanged.
 
@@ -28,8 +28,9 @@ Runtime uses `ENTERPRISE_SERVICING_APP_ROLE` on `ENTERPRISE_SERVICING_DB` with s
 | `get_ticket_details` | Owned ticket snapshot, or unavailable |
 | `get_ticket_conversation` | Paginated public comments for an owned ticket |
 | `get_latest_ticket_update` | Latest public comment, or ticket snapshot if none exist |
-| `list_available_product_guidance` | Paginated published public articles |
-| `get_knowledge_article` | One published public article |
+| `list_available_product_guidance` | Paginated allowlisted public articles |
+| `get_knowledge_article` | One allowlisted public article |
+| `search_product_guidance` | Allowlisted Cortex Search results, or unavailable while Search is inactive |
 
 Unauthorized and nonexistent tickets return the same unavailable ticket result.
 

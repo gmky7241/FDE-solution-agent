@@ -31,6 +31,7 @@ from servicing_agent.tools.enterprise import (
 from servicing_agent.tools.knowledge_enterprise import (
     get_knowledge_article,
     list_available_product_guidance,
+    search_product_guidance,
 )
 
 pytestmark = pytest.mark.skipif(
@@ -194,5 +195,11 @@ def test_authorized_retrieval_isolation_pagination_and_quality():
         assert isinstance(article, KnowledgeArticle)
         assert hidden == UnavailableRecord(record_type="knowledge_article")
         assert all(item.article_id != "ART-055" for item in guidance.articles)
+        if os.environ.get("REQUIRE_ENTERPRISE_SEARCH") == "1":
+            found = search_product_guidance(conn, session, "How do I request a refund?")
+            assert isinstance(found, list)
+            assert found
+            assert all(item.article_id != "ART-055" for item in found)
+            assert any(item.article_id in {"ART-021", "ART-022"} for item in found)
     finally:
         conn.close()

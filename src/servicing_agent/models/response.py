@@ -27,6 +27,32 @@ class RetailRouteDecision(BaseModel):
     clarifying_question: str = ""
 
 
+class EnterpriseRouteDecision(BaseModel):
+    intent: str
+    tools: list[str] = Field(default_factory=list)
+    ticket_id: str = ""
+    article_id: str = ""
+    search_query: str = ""
+    ticket_status: str = ""
+    needs_clarification: bool = False
+    clarifying_question: str = ""
+
+
+class RelevanceDecision(BaseModel):
+    relevant: bool
+    reason: str = ""
+
+
+class ArticleRelevanceItem(BaseModel):
+    article_id: str
+    relevant: bool
+    reason: str = ""
+
+
+class BatchRelevanceDecision(BaseModel):
+    articles: list[ArticleRelevanceItem] = Field(default_factory=list)
+
+
 class AnswerPayload(BaseModel):
     answer: str
     source_ids: list[str] = Field(default_factory=list)
@@ -96,6 +122,67 @@ RETAIL_ROUTE_SCHEMA = {
             "needs_clarification",
             "clarifying_question",
         ],
+    },
+}
+
+ENTERPRISE_ROUTE_SCHEMA = {
+    "type": "json",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "intent": {"type": "string"},
+            "tools": {"type": "array", "items": {"type": "string"}},
+            "ticket_id": {"type": "string"},
+            "article_id": {"type": "string"},
+            "search_query": {"type": "string"},
+            "ticket_status": {"type": "string"},
+            "needs_clarification": {"type": "boolean"},
+            "clarifying_question": {"type": "string"},
+        },
+        "required": [
+            "intent",
+            "tools",
+            "ticket_id",
+            "article_id",
+            "search_query",
+            "ticket_status",
+            "needs_clarification",
+            "clarifying_question",
+        ],
+    },
+}
+
+RELEVANCE_SCHEMA = {
+    "type": "json",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "relevant": {"type": "boolean"},
+            "reason": {"type": "string"},
+        },
+        "required": ["relevant", "reason"],
+    },
+}
+
+BATCH_RELEVANCE_SCHEMA = {
+    "type": "json",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "articles": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "article_id": {"type": "string"},
+                        "relevant": {"type": "boolean"},
+                        "reason": {"type": "string"},
+                    },
+                    "required": ["article_id", "relevant", "reason"],
+                },
+            }
+        },
+        "required": ["articles"],
     },
 }
 

@@ -47,3 +47,14 @@ def test_search_setup_stays_inactive_until_inventory_approval():
     assert "CREATE CORTEX SEARCH SERVICE" not in statements
     assert "ART-055" in sql
     assert "REVIEWED_FOR_SEARCH" in sql
+
+
+def test_search_activation_indexes_only_approved_public_articles():
+    sql = _statements("13_search_activation.sql")
+    assert "CREATE CORTEX SEARCH SERVICE IF NOT EXISTS ENTERPRISE_KNOWLEDGE_SEARCH" in sql
+    assert "ARTICLE_ID <> 'ART-055'" in sql
+    assert "AUDIENCE = 'public'" in sql
+    assert "TO ROLE ENTERPRISE_SERVICING_APP_ROLE" in sql
+    assert "TO ROLE SERVICING_APP_ROLE" not in sql
+    assert "SERVICING_POC_DB" not in sql
+    assert "AUTO_SUSPEND = 1800" in sql

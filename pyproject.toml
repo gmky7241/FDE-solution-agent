@@ -38,7 +38,7 @@ extend-select = ["I"]
 known-first-party = ["servicing_agent"]
 
 [tool.pyright]
-include = ["src", "scripts", "streamlit_app.py", "tests"]
+include = ["src", "scripts", "streamlit_app.py", "retail_streamlit_app.py", "tests"]
 extraPaths = ["scripts"]
 pythonVersion = "3.13"
 typeCheckingMode = "standard"

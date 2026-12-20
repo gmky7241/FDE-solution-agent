@@ -1,6 +1,6 @@
 # Maple public knowledge inventory
 
-Status: inventory prepared from the verified local extract. Articles are not marked reviewed. Cortex Search is not activated.
+Status: inventory prepared from the verified local extract. Article bodies were later reviewed into an explicit allowlist. Allowlisted articles are marked `REVIEWED_FOR_SEARCH`. Cortex Search was activated for verification and then suspended. See [enterprise_knowledge_allowlist.md](enterprise_knowledge_allowlist.md) and [enterprise_search_activation.md](enterprise_search_activation.md).
 
 ART-055 is internal and excluded from public search. Private customer data is excluded.
 
@@ -9,7 +9,7 @@ ART-055 is internal and excluded from public search. Private customer data is ex
 - Public articles reviewed: 54
 - Character length min/median/max: 722 / 1099 / 4562
 - Median heading count: 4
-- Strategy: Keep one retrieval document per published public article. Split only articles longer than 4000 characters on markdown headings. Strip mermaid image blobs and the benchmark canary comment before indexing. Do not mark REVIEWED_FOR_SEARCH or create the Search service until this inventory is approved.
+- Strategy: Keep one retrieval document per published public article. Split only articles longer than 4000 characters on markdown headings. Strip mermaid image blobs and the benchmark canary comment before indexing.
 
 ## Articles
 

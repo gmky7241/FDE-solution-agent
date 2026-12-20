@@ -14,7 +14,7 @@ A mid-market B2B payments company needs customer servicing over account identity
 
 **Working domain:** Maple Payments synthetic enterprise fixture from Enterprise-Bench 2.0, pinned commit `caaa5e633c8c2d9dfd346a339fe7f62a949754b8`.
 
-The current milestone is enterprise customer identity, authorized retrieval, and knowledge preparation. Streamlit and the orchestrator stay on the retail rollback path until a later reviewed change.
+The current milestone is Maple knowledge Search activation, bounded orchestration, and the customer-support Streamlit experience. Retail Streamlit remains available as `retail_streamlit_app.py`.
 
 ## 2. Data and isolation
 
@@ -52,9 +52,8 @@ Unreliable historical evidence is quarantined from customer-facing retrieval.
 
 ## 6. Out of scope for this milestone
 
-- Streamlit or orchestrator rewrite
 - Additional frameworks
 - Fabricated policies, support histories, demo customers, or evaluation answers
-- Cortex Search activation
+- Cortex Search activation without approval
 - Destructive replacement of previously populated enterprise tables
 - Changes to retail or telecom Snowflake objects

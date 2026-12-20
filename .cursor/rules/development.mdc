@@ -7,7 +7,7 @@ alwaysApply: true
 - Preserve docs/requirements.md (v2.0), the retail Streamlit application, Olist files, and SERVICING_POC_DB retail/telecom objects as the rollback path.
 - docs/requirements_telecom_v1.md, docs/Servicing_Agent_Requirements_Draft.md, and docs/Servicing_Agent_POC_Plan_v2.md remain superseded.
 - This is a domain migration of the existing app. Do not restart the project, add a second application, or delete telecom or retail Snowflake objects.
-- Implement one verified milestone at a time. The current enterprise milestone is customer identity, authorized retrieval, and knowledge preparation. Do not rewrite Streamlit or the orchestrator yet.
+- Implement one verified milestone at a time. The current enterprise milestone is Maple knowledge Search activation, bounded orchestration, and the customer-support Streamlit experience. Preserve `retail_streamlit_app.py` as the retail rollback UI.
 - Reuse the verified local Enterprise-Bench archive and extracted files. Do not download a replacement dataset. Keep raw archives and extracted files outside Git and outside docs/.
 - Prefer simple, maintainable solutions over unnecessary abstractions.
 - Do not introduce new frameworks without justification. Keep the stack to Python, Snowflake SQL, Cortex AI, Cortex Search, and Streamlit unless a later reviewed decision changes it.

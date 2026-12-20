@@ -1,0 +1,1 @@
+"""Approved Maple knowledge allowlist."""
