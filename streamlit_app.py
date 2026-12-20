@@ -5,6 +5,7 @@ import streamlit as st
 from servicing_agent.agent.enterprise_orchestrator import run_enterprise_turn
 from servicing_agent.config import ENTERPRISE_DEMO_SESSIONS, ENTERPRISE_TICKET_PAGE_SIZE
 from servicing_agent.models.enterprise import EnterpriseSession
+from servicing_agent.services.app_log import log_request_failure
 from servicing_agent.ui.runtime import open_enterprise_connection
 
 st.set_page_config(
@@ -142,7 +143,8 @@ if prompt:
                 history=history,
                 context=context,
             )
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        log_request_failure(exc, account_id=session.account_id, user_id=session.user_id)
         st.session_state.context = {}
         st.error("I couldn’t check your records. Please try again.", title="Request failed")
         st.stop()
@@ -166,12 +168,18 @@ trace_panel = controls.expander(
 if trace_panel.open:
     with trace_panel:
         st.caption("These rows are session observations, not evaluation scores.")
+        latest_reason = (st.session_state.diagnostics or [{}])[-1].get("decision_reason")
+        if latest_reason == "search_inactive":
+            st.caption(
+                "Product search is unavailable because the Cortex Search service is suspended."
+            )
         if st.session_state.diagnostics:
             st.dataframe(
                 [
                     {
                         "intent": row.get("intent"),
                         "action": row.get("action"),
+                        "reason": row.get("decision_reason") or "",
                         "latency_ms": row.get("latency_ms"),
                         "sql_ms": row.get("sql_ms"),
                         "search_ms": row.get("search_ms"),

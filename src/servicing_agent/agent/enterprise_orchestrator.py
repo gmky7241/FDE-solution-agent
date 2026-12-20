@@ -36,6 +36,7 @@ from servicing_agent.models.response import (
     BatchRelevanceDecision,
     EnterpriseRouteDecision,
 )
+from servicing_agent.services.app_log import get_logger, log_turn
 from servicing_agent.services.cortex_ai import complete_json
 from servicing_agent.tools.enterprise import (
     get_account_profile,
@@ -527,6 +528,11 @@ def _run_tools(
         except Exception as exc:  # noqa: BLE001
             outcome = "error"
             evidence.setdefault("tool_errors", []).append(tool)
+            get_logger().warning(
+                "tool failed tool=%s error_type=%s",
+                tool,
+                type(exc).__name__,
+            )
             trace.append(
                 trace_step(
                     tool,
@@ -1060,6 +1066,7 @@ def _finish(
         retrieved_ids=_retrieved_ids(evidence),
         reason=result["reason"],
     )
+    log_turn(result)
     return result
 
 

@@ -22,6 +22,7 @@ from servicing_agent.models.enterprise import (
     SessionRejected,
     UnavailableRecord,
 )
+from servicing_agent.services.app_log import log_search_failure
 from servicing_agent.services.snowflake import fetch_all, fetch_one, fetch_value
 from servicing_agent.tools.enterprise import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, session_is_authorized
 
@@ -150,7 +151,9 @@ def search_product_guidance(
             (ENTERPRISE_SEARCH_SERVICE_NAME, json.dumps(payload)),
         )
     except Exception as exc:  # noqa: BLE001
-        return SEARCH_INACTIVE if _search_unavailable(exc) else SEARCH_ERROR
+        inactive = _search_unavailable(exc)
+        log_search_failure(exc, inactive=inactive)
+        return SEARCH_INACTIVE if inactive else SEARCH_ERROR
     if raw is None:
         return SEARCH_INACTIVE
     results = json.loads(raw) if isinstance(raw, str) else raw
