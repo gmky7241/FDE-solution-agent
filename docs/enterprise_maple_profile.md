@@ -1,6 +1,6 @@
 # Enterprise-Bench Maple Payments local profile
 
-Status: local archive validation completed, then the isolated Snowflake load was executed and reconciled. See [enterprise_ingestion.md](enterprise_ingestion.md). The retail Streamlit application remains the working rollback path on `SERVICING_POC_DB`.
+Status: local archive validation completed, then the isolated Snowflake load was executed and reconciled. See [enterprise_ingestion.md](enterprise_ingestion.md). Maple Payments is a synthetic Enterprise-Bench dataset.
 
 This document records verified local findings. It is not a load report and not an evaluation gold set.
 
@@ -16,7 +16,7 @@ This document records verified local findings. It is not a load report and not a
 | SHA-256 | `682ed699cf093202deecdea206c874d8aafc2978782d224958cc4cd872f34ece` |
 | Extract | `data/processed/enterprise-bench/` |
 
-Local retail unit and data tests passed at the checkpoint: 108 passed. Olist ZIP and extracted CSVs remain in ignored `data/raw/` and `data/processed/`. Telecom and retail Snowflake objects were not inspected or changed. Cursor MCP was not used.
+The verified archive and extract stay in ignored `data/raw/` and `data/processed/`. Cursor MCP was not used for this profile.
 
 ## Licensing and use restrictions
 
@@ -88,7 +88,7 @@ A local consistency screen found 14181 accounts with at least one internally con
 
 ## Schema mapping
 
-Target database: `ENTERPRISE_SERVICING_DB`. Retail and telecom remain on `SERVICING_POC_DB`.
+Target database: `ENTERPRISE_SERVICING_DB`. `SERVICING_POC_DB` remains in Snowflake and is unused by this application.
 
 | Source | RAW table | Curated object | Customer exposure |
 |---|---|---|---|
@@ -108,23 +108,8 @@ Target database: `ENTERPRISE_SERVICING_DB`. Retail and telecom remain on `SERVIC
 
 `SEARCH.PUBLIC_KNOWLEDGE_CANDIDATES` stays empty until a later review. No Cortex Search service is defined for creation in this phase. `APP` and `EVALUATION` are reserved and empty. No synthetic scenarios or evaluation answers were generated.
 
-## Ingestion readiness
+## Ingestion status
 
-Ready for review, not executed:
+The isolated load and reconciliation were executed. Later reloads must still use the reviewed setup connection and must not replace previously populated published tables. See [enterprise_ingestion.md](enterprise_ingestion.md).
 
-1. `uv run python scripts/prepare_enterprise_bench.py --no-download`
-2. `uv run python scripts/validate_enterprise_bench.py`
-3. `uv run python scripts/stage_enterprise_maple.py`
-4. Review `sql/enterprise/*.sql` and `scripts/load_enterprise_maple.py`
-5. A later approved setup session may run the loader with `--reviewed-setup --execute-load`
-
-Not ready:
-
-- Administrative Snowflake changes
-- Application grants
-- Cortex Search creation
-- UI or orchestrator rewrite
-- Demo-customer selection
-- Use of prospect-account tickets as customer self-service records without a later authorization decision
-
-Retail rollback remains: keep `main` / current Streamlit app, keep Olist files, and leave `SERVICING_POC_DB` unchanged. Enterprise unload, if later required, is isolated to `ENTERPRISE_SERVICING_DB`.
+Enterprise unload, if later required, is isolated to `ENTERPRISE_SERVICING_DB`. Do not drop `SERVICING_POC_DB`.

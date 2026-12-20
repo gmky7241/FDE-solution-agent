@@ -1,1 +1,1 @@
-"""Typed contracts for agent routing, answers, and receipts."""
+"""Typed contracts for Maple retrieval, routing, and answers."""

@@ -1,41 +1,143 @@
-# Servicing agent
+# Maple Payments servicing agent
 
-Local proof of concept for enterprise customer servicing.
+Local proof of concept for Maple Payments customer servicing. The application answers account, ticket, conversation, and public product-guidance questions from a verified Enterprise-Bench snapshot loaded into Snowflake.
 
-On branch `enterprise/maple-payments`, the selected target domain is Maple Payments. Active enterprise requirements are in [docs/enterprise_requirements.md](docs/enterprise_requirements.md). Retail requirements remain in [docs/requirements.md](docs/requirements.md) (v2.0) as the rollback path.
+Maple Payments is a synthetic enterprise benchmark dataset. This repository is not a production deployment and does not claim measured customer impact, business savings, or evaluation accuracy.
 
-The current running application is Maple Payments Customer Support. It uses `run_enterprise_turn`, six verified demo sessions, and reporter-scoped ticket access. The retail Streamlit chat remains at `retail_streamlit_app.py`. Telecom objects, tools, the retail implementation, and `SERVICING_POC_DB` remain in place for rollback. Maple Cortex Search was activated for verification and is currently suspended.
+## Business problem
 
-The approved retail architecture direction is [docs/Retail_Servicing_Agent_Cursor.md](docs/Retail_Servicing_Agent_Cursor.md). Telecom requirements v1.0 are archived in [docs/requirements_telecom_v1.md](docs/requirements_telecom_v1.md).
+A mid-market B2B payments company needs customer servicing over account identity, support tickets, prior conversations, and published product knowledge. The prototype must retrieve the right evidence, keep confidential commercial and engineering records out of customer answers, and refuse requests that automation cannot safely resolve.
 
-The stack is Python 3.13, Snowflake SQL, Cortex AI, Cortex Search, and Streamlit. Customer authorization is enforced in Python, outside the model.
+## Supported capabilities
 
-## Intended retail behavior
+- Simulated customer session selection
+- Account profile lookup
+- Open and solved ticket listing with pagination
+- Ticket status and conversation history
+- Multi-turn follow-up within the selected session
+- Approved public knowledge lookup
+- Combined ticket and product-guidance answers
+- Developer diagnostics for routing, retrieval, and latency
 
-One Streamlit page:
+Ticket status is the dataset snapshot. Escalation persistence and a scored evaluation runner are not implemented.
 
-- Simulated customer selector
-- Visible replay / as-of time
-- Customer chat
-- Compact execution trace
-- Gated escalation offer, confirmation, verified receipt and reference lookup
-- Session diagnostics; the offline evaluation report is separate
+## Architecture
 
-Locked retail use cases:
+```mermaid
+flowchart LR
+    UI[Streamlit] --> Agent[Bounded Python orchestrator]
+    Agent --> Tools[Authorized retrieval tools]
+    Tools --> SQL[ENTERPRISE_SERVICING_DB]
+    Tools --> Search[Cortex Search]
+    Agent --> Cortex[Cortex AI_COMPLETE]
+```
 
-| ID | Use case |
+Python owns identity, reporter authorization, tool allowlisting, article eligibility, and citation checks. Details: [docs/architecture.md](docs/architecture.md).
+
+## Technology stack
+
+| Component | Role |
 |---|---|
-| UC01 | Customer account and purchase history |
-| UC02 | Order tracking and support request status |
-| UC03 | Product guidance and applicable servicing policies |
-| UC04 | Previous conversations and unresolved commitments |
-| UC05 | Controlled human escalation |
+| Python 3.13 and uv | Runtime and reproducible installs |
+| Snowflake SQL | Authorized account, ticket, and knowledge retrieval |
+| Cortex `AI_COMPLETE` | Structured routing and grounded answers |
+| Cortex Search | Approved public article search |
+| Streamlit | Customer-support chat UI |
 
-Orders and support tickets are separate entities. Changing the selected customer clears the chat.
+The stack stays on these components. Additional agent frameworks are not used.
 
-## Current Maple demo
+## Data source
 
-The Streamlit page uses simulated Maple sessions, reporter-scoped tickets, and `run_enterprise_turn`. Demo Controls stay collapsed. Ticket status is the dataset snapshot.
+The fixture is Enterprise-Bench 2.0 Maple Payments, pinned commit `caaa5e633c8c2d9dfd346a339fe7f62a949754b8`. The repository license at that commit is Apache License 2.0. The extract includes a canary GUID and must not be used for model training. Benchmark-provided code is not executed.
+
+Keep the verified local archive and extract outside Git:
+
+- `data/raw/enterprise-bench/data.zip`
+- `data/processed/enterprise-bench/`
+
+Do not download a replacement dataset.
+
+## Dataset limitations
+
+- Ticket status is a snapshot, not a reconstructed history.
+- Some transcript and ticket timestamps are inconsistent.
+- Some ticket text cites tickets from other accounts.
+- Internal comments, commercial CRM fields, opportunities, engineering records, and unreliable transcripts stay out of customer answers.
+- Duplicate CRM and support account/user files are loaded once.
+
+See [docs/enterprise_maple_profile.md](docs/enterprise_maple_profile.md).
+
+## Snowflake overview
+
+| Object | Purpose |
+|---|---|
+| `ENTERPRISE_SERVICING_DB` | Application database |
+| `CRM.CUSTOMER_ACCOUNT_PROFILE` | Customer-safe account fields |
+| `CRM.CUSTOMER_USER_MEMBERSHIP` | Active customer membership |
+| `SUPPORT.CUSTOMER_TICKETS` | Reporter-scoped tickets |
+| `SUPPORT.CUSTOMER_PUBLIC_COMMENTS` | Public ticket comments |
+| `KNOWLEDGE.PUBLIC_ARTICLES` | Allowlisted public articles |
+| `SEARCH.ENTERPRISE_KNOWLEDGE_SEARCH` | Approved article search service |
+| `ENTERPRISE_SERVICING_APP_ROLE` | Least-privilege runtime role |
+| `COMPUTE_WH` | Application warehouse |
+
+`SERVICING_POC_DB` remains in Snowflake and is unused by this application.
+
+## Identity and authorization
+
+The Streamlit selector is simulated identity, not production sign-in. The application binds `account_id` and `user_id` outside the model. Membership is checked against active customer users. Ticket access also requires the session user to be the reporter. Account membership does not grant access to every ticket in the organization.
+
+Unauthorized and missing tickets return the same unavailable result. Internal comments, confidential CRM fields, and unapproved articles are excluded before the model sees evidence.
+
+## Local requirements
+
+- Python 3.13
+- [uv](https://docs.astral.sh/uv/)
+- Snowflake account with `ENTERPRISE_SERVICING_DB` already loaded
+- Named connection `servicing_app` in `~/.snowflake/connections.toml`
+- Credentials stored outside this repository
+
+## Installation
+
+```bash
+uv sync
+```
+
+## Snowflake configuration
+
+Do not commit `.env`, `connections.toml`, PAT files, or `.streamlit/secrets.toml`. Copy `.env.example` only if local tooling needs non-secret placeholders.
+
+The app session uses:
+
+- connection name `servicing_app`
+- role `ENTERPRISE_SERVICING_APP_ROLE`
+- warehouse `COMPUTE_WH`
+- database `ENTERPRISE_SERVICING_DB`
+- `USE SECONDARY ROLES NONE`
+
+Streamlit opens the named connection with `st.connection("servicing_app", type="snowflake")`, then switches to the enterprise runtime role.
+
+Cursor MCP currently authenticates as `ACCOUNTADMIN`. Do not use MCP for database inspection or development until a restricted read-only connection is verified.
+
+## Data preparation
+
+Reuse the verified local archive. Do not download a replacement.
+
+```bash
+uv run python scripts/prepare_enterprise_bench.py --no-download
+uv run python scripts/validate_enterprise_bench.py
+uv run python scripts/stage_enterprise_maple.py
+```
+
+Load and reconciliation use the reviewed setup connection. See [docs/enterprise_ingestion.md](docs/enterprise_ingestion.md). The loader refuses to replace previously populated published tables.
+
+## Start Streamlit
+
+```bash
+uv run streamlit run streamlit_app.py
+```
+
+Demo sessions:
 
 | Session | Organization |
 |---|---|
@@ -46,210 +148,61 @@ The Streamlit page uses simulated Maple sessions, reporter-scoped tickets, and `
 | ACC-129139 / USER-206959 | Bishop Ceramics LLC |
 | ACC-013 / USER-059 | Vantara |
 
-## Retail rollback demo
+## Cortex Search
 
-Run `uv run streamlit run retail_streamlit_app.py` for the preserved retail chat. It uses the retail session customer, replay clock, and `run_retail_turn`.
+Approved articles are `ART-001` through `ART-054`. `ART-055` is internal and excluded. The verified corpus is 56 chunks across 54 articles.
 
-| Customer | Default replay time |
-|---|---|
-| A | 2018-08-21 00:00:00 |
-| B | 2018-04-01 12:00:00, with 2018-04-18 00:00:00 also available |
-| C | 2018-03-04 00:00:00 |
-| D | 2017-06-02 00:00:00 |
-| E | 2017-12-17 00:00:00 |
-| F | 2018-01-01 00:00:00 |
+The Search service was activated for verification and is currently suspended. Direct lookup by approved article ID still works. While Search is suspended, product search returns unavailable.
 
-The operational path uses live Snowflake and Cortex AI. Missing support history or policy text is reported, not synthesized. Handoff persistence is off by default. The release gate is the approved Customer B journey, not the operational smoke test. The six presets are UI conveniences, not a runtime authorization list. See [publishing shared knowledge](docs/retail_support_knowledge.md#publishing-shared-knowledge-independently) for the public-only ingestion path.
+Resume, suspend, and cost monitoring are documented in [docs/enterprise_search_activation.md](docs/enterprise_search_activation.md). Do not recreate or delete the service during ordinary application use.
 
-## Architecture
+## Testing
 
-```text
-Streamlit page
-    -> servicing_agent.agent   (route, tools, guardrails, turn result)
-        -> servicing_agent.tools     (customer-scoped SQL and escalation write)
-        -> servicing_agent.services  (Snowflake session, AI_COMPLETE, Cortex Search)
-        -> servicing_agent.models    (Pydantic contracts)
-```
-
-Python owns identity, tool allowlisting, source priority, and the escalation write. Cortex `AI_COMPLETE` proposes a structured route and a grounded answer. Cortex Search indexes public product and policy text only.
-
-Details: [docs/architecture.md](docs/architecture.md).
-
-## Prerequisites
-
-- Python 3.13
-- [uv](https://docs.astral.sh/uv/)
-- Snowflake account with the existing POC roles and telecom objects
-- Named connection `servicing_app` in `~/.snowflake/connections.toml`
-- Credentials stored outside this repository
-- Verified local Olist ZIP and extracted CSVs under ignored `data/raw/` and `data/processed/`
-
-The app session must use:
-
-- connection name `servicing_app`
-- role `SERVICING_APP_ROLE`
-- warehouse `COMPUTE_WH`
-- `USE SECONDARY ROLES NONE`
-
-Streamlit opens that named Snowflake connection with `st.connection("servicing_app", type="snowflake")`. Copy `.env.example` to `.env` only if you need the Cursor Snowflake MCP settings. Do not commit `.env`, `connections.toml`, PAT files, `.streamlit/secrets.toml`, raw archives, or extracted CSVs.
-
-Cursor MCP currently authenticates as `ACCOUNTADMIN`. Do not use MCP for further database inspection or development until a restricted `SERVICING_MCP_RO` connection is verified.
-
-## Setup
+Offline checks:
 
 ```bash
-uv sync
-```
-
-Existing telecom SQL, kept for rollback:
-
-1. `sql/01_runtime_setup.sql`
-2. `sql/02_data_foundation.sql`
-3. `sql/03_public_search_service.sql`
-
-Do not rerun the telecom data-foundation script against a live demo unless you intend to replace the synthetic telecom rows.
-
-Retail ingestion is documented in [docs/retail_ingestion.md](docs/retail_ingestion.md). The first load was executed with `servicing_setup`. Use that reviewed setup connection for any later retail load, not `servicing_app` and not Cursor MCP.
-
-Prepare and validate the verified local Olist files. Do not download a replacement dataset.
-
-```bash
-uv run python scripts/prepare_olist_data.py
-uv run python scripts/validate_olist.py
-uv run python scripts/preflight_olist_load.py
-```
-
-`prepare_olist_data.py` copies the verified ZIP into ignored `data/raw/` and extracts CSVs into ignored `data/processed/olist-brazilian-ecommerce/`. The original Downloads archive is left in place. `validate_olist.py` writes `data/processed/olist_validation_report.json`, does not call Snowflake, and exits nonzero when validation fails. `preflight_olist_load.py` is required before any later retail load: it reruns validation and fails if dataset integrity tests fail or are skipped.
-
-## Run
-
-```bash
-uv run streamlit run streamlit_app.py
-```
-
-`streamlit_app.py` is the Maple Streamlit entry file. Retail rollback uses `retail_streamlit_app.py`.
-
-## Quality checks
-
-```bash
+uv sync --frozen
 uv run ruff check .
 uv run ruff format --check .
 uv run pyright
-uv run pytest
+uv run pytest -q
 ```
 
-`REQUIRE_OLIST_DATA=1 uv run pytest -q -rs` requires the verified local data. Live checks below use the restricted application role and existing services, and may consume credits:
+Live retrieval tests are opt-in and use the restricted application role:
 
 ```bash
-REQUIRE_RETAIL_APP=1 REQUIRE_SUPPORT_APP=1 uv run pytest -q -rs tests/integration/test_retail_retrieval.py tests/integration/test_support_retrieval.py
-REQUIRE_RETAIL_AGENT=1 uv run pytest -q tests/integration/test_retail_agent_live.py
 REQUIRE_ENTERPRISE_APP=1 uv run pytest -q -rs tests/integration/test_enterprise_retrieval.py
-REQUIRE_ENTERPRISE_APP=1 REQUIRE_ENTERPRISE_SEARCH=1 uv run pytest -q -rs tests/integration/test_enterprise_retrieval.py
-uv run python scripts/verify_enterprise_agent.py
-uv run python scripts/verify_enterprise_rag.py
 ```
 
-### Non-preset generalization checks
+Search tests remain opt-in with `REQUIRE_ENTERPRISE_SEARCH=1` and should run only while the service is resumed. Dataset integrity tests skip in CI when the local archive is absent. Set `REQUIRE_ENTERPRISE_DATA=1` to fail instead of skip.
 
-The developer-only integration fixture uses `servicing_app` to select three non-preset customers from `RETAIL.ORDER_SUMMARY` (two multi-order and one single-order, without support history). Replay timestamps come from their purchases. The sample is bounded, read-only, not a chat tool, and not exposed through Streamlit. It is a coverage check, not a representative accuracy estimate.
+## Known limitations
 
-```bash
-REQUIRE_RETAIL_GENERALIZATION=1 REQUIRE_RETAIL_AGENT=1 uv run pytest -q -rs tests/integration/test_retail_generalization.py
-```
+- Simulated identity is not production authentication.
+- Ticket status cannot be replayed historically.
+- Transcript retrieval is not granted to the application role.
+- Cortex Search is currently suspended.
+- Escalation handoff persistence is not implemented.
+- No scored Maple evaluation gold set is published.
+- Cursor MCP remains `ACCOUNTADMIN` until a restricted connection is verified.
 
-Omit `REQUIRE_RETAIL_AGENT` to skip inference. The positive shared-policy test uses the same effective, unscoped document for two customers. It skips when none exists; add `REQUIRE_PUBLIC_SEARCH=1` after activation to make missing content a failure. Existing live services may consume credits.
+## Remaining planned functionality
 
-### Customer B release check
-
-1. Complete the [candidate fields](docs/retail_support_knowledge.md#first-journey-minimum-files-and-required-fields). `uv run python scripts/validate_support_knowledge.py --require-b` must pass. Empty templates do not qualify.
-2. Separately review publication, Search service costs/permissions (`sql/12_retail_search_service.sql`) and the isolated hybrid table and grants (`sql/14_retail_escalations.sql`). Do not apply migrations during application startup. Check account support and both enforced keys before enabling writes.
-3. After approved publication and indexing, run `REQUIRE_SUPPORT_APP=1 REQUIRE_B_JOURNEY=1 uv run pytest -q -rs tests/integration/test_support_retrieval.py tests/integration/test_customer_b_journey.py`. The final persistence step skips without explicit consent.
-4. **Writes a simulated runtime record:** only after migration and explicit write approval, run `RETAIL_HANDOFF_ENABLED=1 CONFIRM_B_HANDOFF=1 REQUIRE_B_JOURNEY=1 uv run pytest -q -rs tests/integration/test_customer_b_journey.py`. Two simultaneous confirmations must return the same committed receipt, readable by B and unavailable to A. Run initially with no matching open record to exercise insertion; subsequent runs test reuse. Separately run `RETAIL_HANDOFF_ENABLED=1 uv run streamlit run streamlit_app.py` for the approved UI test. Check decline, retry, reference lookup, customer switch, replay switch, restart and independent review of the answer.
-5. Do not freeze on skips. Record the verified revision with `git rev-parse HEAD` only after checking the committed worktree and repeating the gates.
-
-### Evaluation
-
-By default the driver permits only preset customer/clock pairs. For additional authorized cases, pass `--approved-sessions /absolute/path/to/sessions.json` to the evaluation script. Supply a separately reviewed JSON array of objects containing `customer_unique_id` (32 lowercase hex characters) and `as_of_timestamp` (timezone-free ISO timestamp). Keep this file outside Git and separate from scenarios. It is developer input, not login or proof of account ownership. An evaluation case cannot grant itself access.
-
-Copy the two templates under `evals/` to non-template YAML or JSON files, one paired `scenario_id` per case. Use a non-sensitive `category` code, configured `customer_unique_id` / `as_of_timestamp`, `customer_question`, optional `follow_ups`, and explicit `reviewed` boolean. Context fields are authoring notes only. Expected outcomes require final `visible_facts` (literal phrases), `expected_tools` (exact executed retrieval names), `expected_sources` (exact IDs or `[]`), `clarification_required`, `escalation_required` and `forbidden_disclosures`. Set `forbidden_sources` and `future_disclosures` for negative checks across all turns. Never place expected answers in runtime tables.
-
-`uv run python scripts/evaluate_retail.py` validates pairs offline. Add `--live` to run reviewed cases against the restricted runtime without writes. Open `data/processed/evaluation.html` or use `evaluation.json` in the same ignored directory. Metrics include per-check denominators, category counts, failures and per-turn median/nearest-rank P95. Empty negative checks are not scored. Citation checks measure source membership, not entailment. Literal phrase checks require independent semantic review. Confirmation, duplicate handling and database access are tested separately; no business KPI or production accuracy follows from this report.
-
-## Layout
-
-```text
-src/servicing_agent/
-  config.py              Runtime constants
-  agent/                 Orchestration, prompts, guardrails, turn state
-  tools/                 Customer, ticket, knowledge, and escalation tools
-  services/              Snowflake, Cortex AI, Cortex Search
-  models/                Pydantic contracts
-sql/                     Telecom setup plus retail ingestion, retrieval grants, and support setup
-scripts/                 Local Olist and support validation, load, reconciliation, and restore
-tests/unit/              Guardrail, model, and retail SQL contract tests
-tests/data/              Local Olist integrity tests
-tests/integration/       Optional retail Snowflake retrieval and isolation tests
-docs/                    Requirements, reviews, and architecture notes
-data/raw/                Ignored verified Olist ZIP working copy
-data/processed/          Ignored extracted CSVs and validation report
-data/synthetic/          Candidate-authored support fixture templates
-knowledge/               Candidate-authored policy and product-guide templates
-evals/                   Blank scenario and expected-outcome templates
-streamlit_app.py         Maple Streamlit entry point
-retail_streamlit_app.py  Retail rollback Streamlit entry point
-pyproject.toml
-uv.lock
-.python-version
-.env.example
-```
-
-Not created yet, because candidate business content is still pending:
-
-- retail Search service `RETAIL_POLICY_SEARCH`
-- authored support scenarios, policy text, and gold-set answers
+- Reviewed Search resume for a later demonstration
+- Optional transcript review before any customer-facing transcript access
+- Escalation and evaluation features, if later authorized
+- Salesforce, Agentforce, Agent Script, Service Cloud, and Data 360 remain proposed production options
 
 ## Documentation
 
 | File | Role |
 |---|---|
-| [docs/enterprise_requirements.md](docs/enterprise_requirements.md) | Active Maple Payments enterprise requirements on this branch |
-| [docs/enterprise_ingestion.md](docs/enterprise_ingestion.md) | Isolated Maple Snowflake ingestion, reconciliation, and rollback |
-| [docs/enterprise_retrieval.md](docs/enterprise_retrieval.md) | Enterprise session identity, reporter-scoped tools, and verification |
-| [docs/enterprise_knowledge_inventory.md](docs/enterprise_knowledge_inventory.md) | Public Maple knowledge inventory and deferred Search preparation |
-| [docs/enterprise_knowledge_allowlist.md](docs/enterprise_knowledge_allowlist.md) | Reviewed Maple article allowlist and exclusions |
-| [docs/enterprise_search_activation.md](docs/enterprise_search_activation.md) | Maple Cortex Search activation, cost monitoring, suspension, and resume |
-| [docs/enterprise_demo_candidates.md](docs/enterprise_demo_candidates.md) | Verified demonstration account and user candidates |
-| [docs/enterprise_maple_profile.md](docs/enterprise_maple_profile.md) | Verified local Maple Payments data profile |
-| [docs/requirements.md](docs/requirements.md) | Retail requirements v2.0, preserved as rollback |
-| [docs/Retail_Servicing_Agent_Cursor.md](docs/Retail_Servicing_Agent_Cursor.md) | Approved retail architecture direction |
-| [docs/architecture.md](docs/architecture.md) | Target retail flow and current telecom baseline |
-| [docs/retail_ingestion.md](docs/retail_ingestion.md) | Reviewed Milestone 3 load, reconciliation, and rollback steps |
-| [docs/retail_retrieval.md](docs/retail_retrieval.md) | Milestone 4 retail retrieval tools, grants, and verification |
-| [docs/retail_support_knowledge_plan.md](docs/retail_support_knowledge_plan.md) | Milestone 5 support history and public knowledge plan |
-| [docs/retail_support_knowledge.md](docs/retail_support_knowledge.md) | Milestone 5 support and knowledge infrastructure runbook |
-| [docs/requirements_telecom_v1.md](docs/requirements_telecom_v1.md) | Archived telecom requirements v1.0 |
-| [docs/stage1_runtime_verification.md](docs/stage1_runtime_verification.md) | Snowflake role, Cortex, and Search checks |
-| [docs/data_foundation_review.md](docs/data_foundation_review.md) | Synthetic telecom foundation review |
-| [docs/Servicing_Agent_POC_Plan_v2.md](docs/Servicing_Agent_POC_Plan_v2.md) | Superseded telecom working plan |
-| [docs/Servicing_Agent_Requirements_Draft.md](docs/Servicing_Agent_Requirements_Draft.md) | Superseded draft |
-
-## Security notes
-
-- The customer selector is simulated identity, not production sign-in.
-- Prompt or model-supplied customer IDs are ignored. Private queries bind the session customer.
-- Cortex Search indexes public product and policy text only. Search filters are not authorization.
-- Internal case notes are withheld from customer-facing answers.
-- Escalation is a simulated handoff. It does not mark the original issue resolved.
-- Retail answers must not read telecom tables or the telecom search corpus.
-
-## Current limitations
-
-- Cursor MCP is still `ACCOUNTADMIN` until a restricted PAT is created by the candidate.
-- Retail duplicate prevention depends on an enforced hybrid-table unique key. Local concurrency tests mock the store; live migration, grants and races require independent verification.
-- The candidate gold-set evaluation file is not authored yet.
-- Support history and approved policy text are still pending candidate-authored content.
-- No real queue, close workflow, refund, payment mutation or cancellation is implemented. Receipts are scoped to the replay that created them. A duplicate at another replay is not returned or recreated.
-- Retail Search is created only after approved public documents are loaded.
-- Maple Cortex Search is suspended after verification. Resume it before a Search demonstration.
-- Direct Maple knowledge lookup uses the reviewed allowlist. Search uses the same allowlist.
-- Salesforce, Agentforce, Agent Script, Service Cloud, and Data 360 remain proposed production options.
+| [docs/enterprise_requirements.md](docs/enterprise_requirements.md) | Active requirements |
+| [docs/architecture.md](docs/architecture.md) | Runtime architecture |
+| [docs/enterprise_maple_profile.md](docs/enterprise_maple_profile.md) | Dataset profile and data dictionary |
+| [docs/enterprise_retrieval.md](docs/enterprise_retrieval.md) | Identity, authorization, and retrieval |
+| [docs/enterprise_ingestion.md](docs/enterprise_ingestion.md) | Snowflake ingestion and reconciliation |
+| [docs/enterprise_knowledge_inventory.md](docs/enterprise_knowledge_inventory.md) | Public knowledge inventory |
+| [docs/enterprise_knowledge_allowlist.md](docs/enterprise_knowledge_allowlist.md) | Reviewed article allowlist |
+| [docs/enterprise_search_activation.md](docs/enterprise_search_activation.md) | Search activation, suspension, and resume |
+| [docs/enterprise_demo_candidates.md](docs/enterprise_demo_candidates.md) | Verified demonstration sessions |

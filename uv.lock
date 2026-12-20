@@ -983,7 +983,6 @@ source = { editable = "." }
 dependencies = [
     { name = "pydantic" },
     { name = "snowflake-connector-python" },
-    { name = "snowflake-snowpark-python" },
     { name = "streamlit", extra = ["snowflake"] },
 ]
 
@@ -998,7 +997,6 @@ dev = [
 requires-dist = [
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "snowflake-connector-python", specifier = ">=4.8.1" },
-    { name = "snowflake-snowpark-python", specifier = ">=1.60.0" },
     { name = "streamlit", extras = ["snowflake"], specifier = ">=1.68.0" },
 ]
 

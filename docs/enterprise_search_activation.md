@@ -64,4 +64,4 @@ While the service is suspended, `search_product_guidance` returns unavailable. D
 DROP CORTEX SEARCH SERVICE IF EXISTS ENTERPRISE_KNOWLEDGE_SEARCH;
 ```
 
-Do not drop retail or telecom Search objects in `SERVICING_POC_DB`.
+Do not drop Search objects in `SERVICING_POC_DB`.

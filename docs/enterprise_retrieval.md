@@ -1,8 +1,6 @@
 # Maple enterprise retrieval runbook
 
-Status: Milestone 4 identity and reporter-scoped retrieval tools remain in place. Maple orchestration and Streamlit now call those tools. Retail rollback stays on `retail_streamlit_app.py`.
-
-Retail tools, `SERVICING_APP_ROLE`, and `SERVICING_POC_DB` are unchanged.
+Status: identity, reporter-scoped retrieval, bounded orchestration, and Streamlit all use the Maple tools.
 
 ## Session identity
 

@@ -340,3 +340,18 @@ def test_session_switch_clears_prior_ticket_context(monkeypatch):
     )
     assert result["context"]["scope"] == ("ACC-OTHER", "USER-OTHER", "reporter")
     assert result["context"].get("ticket_id") in {None, ""}
+
+
+def test_suspended_search_returns_unavailable_guidance(monkeypatch):
+    monkeypatch.setattr(
+        "servicing_agent.agent.enterprise_orchestrator.search_product_guidance",
+        lambda *args, **kwargs: UnavailableRecord(record_type="knowledge_search"),
+    )
+    monkeypatch.setattr(
+        "servicing_agent.agent.enterprise_orchestrator.complete_json",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("model should not run")),
+    )
+    result = run_enterprise_turn(object(), SESSION, "Help me with a product.")
+    assert result["action"] == "answer"
+    assert "Cortex Search is not active" in result["answer"]
+    assert result["diagnostics"]["fallback"] is True

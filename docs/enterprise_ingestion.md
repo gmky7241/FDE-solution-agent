@@ -1,16 +1,16 @@
 # Maple Payments ingestion runbook
 
-Status: first isolated load executed with `servicing_setup` on branch `enterprise/maple-payments`. Published `ENTERPRISE_SERVICING_DB` objects reconciled against the verified local profile.
+Status: isolated load executed with `servicing_setup`. Published `ENTERPRISE_SERVICING_DB` objects reconciled against the verified local profile.
 
-Retail and telecom objects remain on `SERVICING_POC_DB`. The running Streamlit app is still the retail rollback path.
+`SERVICING_POC_DB` remains in Snowflake and is unused by this application. Do not drop it.
 
 ## Connections
 
 - `servicing_setup` — reviewed setup connection; currently `ACCOUNTADMIN`
-- `servicing_app` — retail runtime only; do not use for enterprise load
-- `ENTERPRISE_SERVICING_APP_ROLE` — least-privilege enterprise runtime role; not wired into Streamlit yet
+- `servicing_app` — named application connection; Streamlit switches it to `ENTERPRISE_SERVICING_APP_ROLE`
+- `ENTERPRISE_SERVICING_APP_ROLE` — least-privilege Maple runtime role
 
-Do not use Cursor MCP for this milestone.
+Do not use Cursor MCP. Substitute the local Snowflake user in `sql/enterprise/08_app_grants.sql` before applying grants.
 
 ## Load
 
@@ -25,16 +25,14 @@ uv run python scripts/reconcile_enterprise_maple.py \
   --reviewed-setup
 ```
 
-The loader refuses to replace previously populated published tables. Cortex Search is not created.
+The loader refuses to replace previously populated published tables. Cortex Search activation is a separate reviewed step.
 
 ## Rollback
 
-Enterprise unload is isolated:
+Enterprise unload is isolated and candidate-executed only:
 
 ```sql
--- Candidate-executed only. Do not drop SERVICING_POC_DB.
+-- Do not drop SERVICING_POC_DB.
 DROP DATABASE IF EXISTS ENTERPRISE_SERVICING_DB;
 DROP ROLE IF EXISTS ENTERPRISE_SERVICING_APP_ROLE;
 ```
-
-Retail rollback remains the existing retail application, Olist files, and `SERVICING_POC_DB`.

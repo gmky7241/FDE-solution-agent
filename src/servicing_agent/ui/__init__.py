@@ -1,1 +1,1 @@
-"""Retail Streamlit presentation helpers."""
+"""Maple Streamlit presentation helpers."""

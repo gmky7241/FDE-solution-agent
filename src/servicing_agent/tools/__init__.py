@@ -1,1 +1,1 @@
-"""Customer-scoped retrieval and escalation tools."""
+"""Authorized Maple retrieval tools."""

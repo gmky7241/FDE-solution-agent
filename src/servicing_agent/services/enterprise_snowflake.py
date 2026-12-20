@@ -1,7 +1,7 @@
 """Snowflake access for enterprise Maple tools.
 
 Runtime uses ENTERPRISE_SERVICING_APP_ROLE against ENTERPRISE_SERVICING_DB.
-Secondary roles stay disabled. Retail servicing_app sessions are unchanged.
+Secondary roles stay disabled.
 """
 
 from __future__ import annotations

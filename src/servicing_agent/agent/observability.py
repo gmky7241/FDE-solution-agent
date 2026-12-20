@@ -1,4 +1,4 @@
-"""Sanitized per-turn diagnostics for the retail agent."""
+"""Sanitized per-turn diagnostics for the Maple Payments agent."""
 
 from __future__ import annotations
 
@@ -6,19 +6,8 @@ import hashlib
 from typing import Any
 
 MODEL_TOOLS = {"ai_complete_route", "ai_complete_answer", "article_relevance"}
-SEARCH_TOOLS = {"search_retail_guidance", "search_product_guidance"}
+SEARCH_TOOLS = {"search_product_guidance"}
 SQL_TOOLS = {
-    "get_applicable_policy",
-    "get_customer_profile",
-    "list_customer_orders",
-    "get_order_details",
-    "get_order_items",
-    "get_payment_summary",
-    "get_order_reviews",
-    "list_tickets",
-    "get_ticket",
-    "get_ticket_events",
-    "get_interactions",
     "get_account_profile",
     "list_my_tickets",
     "get_ticket_details",
@@ -29,29 +18,15 @@ SQL_TOOLS = {
 }
 
 INTENTS = {
-    "order_status",
-    "purchase_history",
-    "orders",
-    "order_items",
-    "payment",
-    "review",
-    "ticket_status",
-    "support",
-    "history",
-    "policy",
-    "faq",
-    "procedure",
-    "product_guidance",
-    "escalation",
     "account",
-    "clarification",
-    "fallback",
-    "order_tracking",
-    "delivery_status",
-    "support_history",
     "ticket_list",
+    "ticket_status",
     "conversation",
+    "product_guidance",
     "combined",
+    "clarification",
+    "escalation",
+    "fallback",
 }
 
 

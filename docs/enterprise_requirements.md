@@ -1,25 +1,23 @@
-# The Servicing Agent: Maple Payments Enterprise Requirements
+# Maple Payments enterprise requirements
 
-**Reviewed enterprise target | Maple Payments selected 19 Dec 2026**
+**Active requirements | Maple Payments**
 
-This file is the active requirements source for the enterprise servicing agent on branch `enterprise/maple-payments`. The business domain is Maple Payments customer servicing using the verified Enterprise-Bench 2.0 fixture.
+This file is the requirements source for the Maple Payments servicing agent. The business domain is Maple Payments customer servicing using the verified Enterprise-Bench 2.0 fixture.
 
-Retail requirements remain in [requirements.md](requirements.md) (v2.0) as the rollback path. Do not delete the retail Streamlit application, Olist files, or `SERVICING_POC_DB` objects.
-
-This is a domain migration of the existing implementation. Do not restart the project or introduce a second application.
+Maple Payments is a synthetic enterprise benchmark dataset. This project is a local proof of concept.
 
 ## 1. Problem statement
 
-A mid-market B2B payments company needs customer servicing over account identity, support tickets, prior conversations, product components, and published knowledge. The prototype must retrieve the right evidence, keep confidential commercial and engineering records out of customer answers, and escalate when automation cannot safely resolve the request.
+A mid-market B2B payments company needs customer servicing over account identity, support tickets, prior conversations, product components, and published knowledge. The prototype must retrieve the right evidence, keep confidential commercial and engineering records out of customer answers, and refuse or clarify when automation cannot safely resolve the request.
 
 **Working domain:** Maple Payments synthetic enterprise fixture from Enterprise-Bench 2.0, pinned commit `caaa5e633c8c2d9dfd346a339fe7f62a949754b8`.
 
-The current milestone is Maple knowledge Search activation, bounded orchestration, and the customer-support Streamlit experience. Retail Streamlit remains available as `retail_streamlit_app.py`.
+The current application is Maple knowledge Search, bounded orchestration, and the customer-support Streamlit experience.
 
 ## 2. Data and isolation
 
 - Target database: `ENTERPRISE_SERVICING_DB`.
-- Retail and telecom remain on `SERVICING_POC_DB`.
+- `SERVICING_POC_DB` remains in Snowflake and is unused by this application. Do not delete it.
 - Load CRM accounts and users once. Support copies of those files are duplicates.
 - Preserve original source values. Do not silently correct inconsistent records.
 - Keep the canary-marked fixture out of model training.
@@ -29,16 +27,16 @@ The current milestone is Maple knowledge Search activation, bounded orchestratio
 
 - Enforce customer-level authorization outside the LLM.
 - Account membership does not grant access to every ticket in that organization.
-- Retrieval binds the trusted session identity and reporter ownership. Account membership does not grant access to every ticket in the organization.
+- Retrieval binds the trusted session identity and reporter ownership.
 - Customer-facing access must not include RAW tables, internal comments, confidential CRM revenue fields, opportunities, engineering issues, Drive files, or unreliable transcripts.
-- Use a dedicated least-privilege enterprise application role. Do not reuse `SERVICING_APP_ROLE` for enterprise runtime, and do not grant administrative privileges to the application.
+- Use `ENTERPRISE_SERVICING_APP_ROLE`. Do not grant administrative privileges to the application.
 
 ## 4. Knowledge
 
 - Load article metadata and Markdown content.
-- Only reviewed, published, customer-facing knowledge may later enter shared Cortex Search.
-- Do not activate Cortex Search until the knowledge inventory is approved.
-- ART-055 is internal and ineligible for public search.
+- Only reviewed, published, customer-facing knowledge may enter shared Cortex Search.
+- Approved articles are `ART-001` through `ART-054`.
+- `ART-055` is internal and ineligible for public search.
 
 ## 5. Data quality
 
@@ -48,12 +46,12 @@ Known exceptions stay flagged:
 - TKT-128 is mentioned in TRN-003 before the ticket creation time.
 - TKT-119 cites TKT-126, which belongs to another account and was created later.
 
-Unreliable historical evidence is quarantined from customer-facing retrieval.
+Unreliable historical evidence is quarantined from customer-facing retrieval. Ticket status is the dataset snapshot.
 
-## 6. Out of scope for this milestone
+## 6. Out of scope
 
 - Additional frameworks
 - Fabricated policies, support histories, demo customers, or evaluation answers
-- Cortex Search activation without approval
+- Unreviewed Cortex Search activation, resume, recreation, or deletion
 - Destructive replacement of previously populated enterprise tables
-- Changes to retail or telecom Snowflake objects
+- Deletion of existing Snowflake databases, schemas, roles, or Search services

@@ -1,1 +1,1 @@
-"""Telecom servicing agent package."""
+"""Maple Payments servicing agent package."""
