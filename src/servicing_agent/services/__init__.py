@@ -1,1 +1,1 @@
-"""Snowflake, Cortex AI, and Cortex Search adapters."""
+"""Snowflake and Cortex AI adapters."""

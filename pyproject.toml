@@ -1,13 +1,12 @@
 [project]
 name = "servicing-agent"
 version = "0.1.0"
-description = "Retail servicing agent POC using Olist, Snowflake, Cortex, and Streamlit."
+description = "Maple Payments customer servicing agent using Snowflake, Cortex, and Streamlit."
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "pydantic>=2.14.4",
     "snowflake-connector-python>=4.8.1",
-    "snowflake-snowpark-python>=1.60.0",
     "streamlit[snowflake]>=1.68.0",
 ]
 
