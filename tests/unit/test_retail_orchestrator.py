@@ -162,7 +162,7 @@ def test_retail_turn_uses_session_identity_and_valid_citations(monkeypatch):
                 "clarifying_question": "",
             }
         return {
-            "answer": "The selected order is still in transit.",
+            "answer": f"The selected order {ORDER_ONE} is still in transit.",
             "source_ids": [ORDER_ONE, "INVENTED_SOURCE"],
         }
 
@@ -180,6 +180,10 @@ def test_retail_turn_uses_session_identity_and_valid_citations(monkeypatch):
     assert CUSTOMER in calls[0]
     assert "2018-04-01 12:00:00" in calls[0]
     assert "earlier question" in calls[0]
+    assert ORDER_ONE not in result["answer"]
+    assert "371616" in result["answer"]
+    assert "customer_progress" in calls[1]
+    assert '"visible_progress": "in_transit"' not in calls[1]
 
 
 def test_multiple_orders_require_clarification(monkeypatch):
@@ -202,8 +206,10 @@ def test_multiple_orders_require_clarification(monkeypatch):
     )
     result = run_retail_turn(object(), SESSION, "Where is my order?")
     assert result["action"] == "clarify"
-    assert ORDER_ONE in result["answer"]
-    assert ORDER_TWO in result["answer"]
+    assert "371616" in result["answer"]
+    assert "40e7ca" in result["answer"]
+    assert ORDER_ONE not in result["answer"]
+    assert ORDER_TWO not in result["answer"]
 
 
 def test_foreign_or_missing_order_stays_unavailable(monkeypatch):
@@ -486,6 +492,150 @@ def test_answer_model_failure_uses_profile_fallback(monkeypatch):
     outcomes = {step["tool"]: step["outcome"] for step in result["trace"]}
     assert outcomes["ai_complete_answer"] == "error"
     assert "2 visible orders" in result["answer"]
+    assert ORDER_ONE not in result["answer"]
+    assert "371616" in result["answer"]
+
+
+def test_ordinal_follow_up_uses_displayed_orders(monkeypatch):
+    seen: list[str] = []
+
+    def fake_order(_conn, _session, order_id):
+        seen.append(order_id)
+        return _order(order_id)
+
+    def fake_complete(_conn, prompt, _schema):
+        if "You route a retail" in prompt:
+            return {
+                "intent": "order_status",
+                "tools": ["get_order_details"],
+                "order_id": "",
+                "ticket_id": "",
+                "policy_id": "",
+                "search_query": "",
+                "needs_clarification": False,
+                "clarifying_question": "",
+            }
+        return {"answer": "The second displayed order is in transit.", "source_ids": [ORDER_TWO]}
+
+    monkeypatch.setattr("servicing_agent.agent.retail_orchestrator.complete_json", fake_complete)
+    _patch_runtime(
+        monkeypatch,
+        orders=lambda _conn, _session: [_order(ORDER_ONE), _order(ORDER_TWO)],
+        order=fake_order,
+    )
+    result = run_retail_turn(
+        object(),
+        SESSION,
+        "Where is the second one?",
+        displayed_order_ids=[ORDER_ONE, ORDER_TWO],
+    )
+    assert seen == [ORDER_TWO]
+    assert result["action"] == "answer"
+    assert result["diagnostics"]["action"] == "answer"
+    assert result["diagnostics"]["model_calls"] == 2
+
+
+def test_short_order_reference_uses_displayed_orders(monkeypatch):
+    seen: list[str] = []
+
+    def fake_order(_conn, _session, order_id):
+        seen.append(order_id)
+        return _order(order_id)
+
+    def fake_complete(_conn, prompt, _schema):
+        if "You route a retail" in prompt:
+            return {
+                "intent": "order_status",
+                "tools": ["get_order_details"],
+                "order_id": "",
+                "ticket_id": "",
+                "policy_id": "",
+                "search_query": "",
+                "needs_clarification": False,
+                "clarifying_question": "",
+            }
+        return {"answer": "Order 40e7ca was handed to the carrier.", "source_ids": [ORDER_TWO]}
+
+    monkeypatch.setattr("servicing_agent.agent.retail_orchestrator.complete_json", fake_complete)
+    _patch_runtime(
+        monkeypatch,
+        orders=lambda _conn, _session: [_order(ORDER_ONE), _order(ORDER_TWO)],
+        order=fake_order,
+    )
+    result = run_retail_turn(
+        object(),
+        SESSION,
+        "Where is order 40e7ca?",
+        displayed_order_ids=[ORDER_ONE, ORDER_TWO],
+    )
+    assert seen == [ORDER_TWO]
+    assert result["action"] == "answer"
+
+
+def test_resolved_ordinal_is_not_overridden_by_model_clarification(monkeypatch):
+    seen: list[str] = []
+
+    def fake_order(_conn, _session, order_id):
+        seen.append(order_id)
+        return _order(order_id)
+
+    def fake_complete(_conn, prompt, _schema):
+        if "You route a retail" in prompt:
+            return {
+                "intent": "order_status",
+                "tools": ["get_order_details"],
+                "order_id": "",
+                "ticket_id": "",
+                "policy_id": "",
+                "search_query": "",
+                "needs_clarification": True,
+                "clarifying_question": "Which order do you mean?",
+            }
+        return {"answer": "The first displayed order is approved.", "source_ids": [ORDER_ONE]}
+
+    monkeypatch.setattr("servicing_agent.agent.retail_orchestrator.complete_json", fake_complete)
+    _patch_runtime(
+        monkeypatch,
+        orders=lambda _conn, _session: [_order(ORDER_ONE), _order(ORDER_TWO)],
+        order=fake_order,
+    )
+    result = run_retail_turn(
+        object(),
+        SESSION,
+        "Where is the first one?",
+        displayed_order_ids=[ORDER_ONE, ORDER_TWO],
+    )
+    assert seen == [ORDER_ONE]
+    assert result["action"] == "answer"
+    assert "Which order do you mean?" not in result["answer"]
+
+
+def test_missing_delivery_evidence_states_last_milestone(monkeypatch):
+    def fake_complete(_conn, prompt, _schema):
+        if "You route a retail" in prompt:
+            return {
+                "intent": "order_status",
+                "tools": ["get_order_details"],
+                "order_id": ORDER_ONE,
+                "ticket_id": "",
+                "policy_id": "",
+                "search_query": "",
+                "needs_clarification": False,
+                "clarifying_question": "",
+            }
+        return {
+            "answer": "The last recorded milestone is the carrier handoff.",
+            "source_ids": [ORDER_ONE],
+        }
+
+    monkeypatch.setattr("servicing_agent.agent.retail_orchestrator.complete_json", fake_complete)
+    _patch_runtime(monkeypatch)
+    result = run_retail_turn(
+        object(), SESSION, f"What delivery evidence is available for order {ORDER_ONE}?"
+    )
+    assert "Customer delivery is not recorded" in result["answer"]
+    assert "carrier handoff" in result["answer"]
+    assert result["answer"].count("last recorded milestone") == 1
 
 
 def test_order_id_and_citation_helpers():

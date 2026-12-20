@@ -72,6 +72,12 @@ A prior promise is historical evidence, not proof that a replacement or refund c
 Cite only source_ids that appear in the evidence.
 If evidence is insufficient, say what is unknown.
 If limitations are listed, include those limitations in the answer.
+If customer delivery is not recorded, state the last recorded milestone and that delivery cannot be confirmed.
+Do not claim that a shipment is physically still in transit when delivery evidence is missing.
+Use customer_progress and last_recorded_milestone. Do not describe an order as in transit when customer delivery is not recorded.
+Identify orders by the short reference, purchase date, and amount.
+Do not print full order_id values in the customer-facing answer. Those IDs are for citations only.
+The recent orders table is already shown in the UI. Summarize and refer to the displayed references.
 Conversation history JSON: {json.dumps(history, default=str)}
 Customer request: {prompt}
 Evidence JSON: {json.dumps(safe_evidence, default=str)}

@@ -4,18 +4,16 @@ This note describes the approved retail target and the current rollback baseline
 
 ## Current runtime baseline
 
-The running application is still the telecom POC:
+The running application is the retail Streamlit chat:
 
-1. Streamlit loads a simulated telecom session customer.
-2. Python validates that customer against the telecom allowlist in `config.py`.
+1. Streamlit loads a simulated retail session customer and a visible as-of time.
+2. Python binds `customer_unique_id` and `as_of` from that session.
 3. Cortex `AI_COMPLETE` returns a structured tool route.
-4. Python executes only allowlisted, customer-scoped telecom tools.
-5. Deterministic rules check isolation, conflict, high-risk requests, and human handoff.
-6. The app returns a grounded answer, one clarification, a refusal, or a persisted simulated escalation.
+4. Python executes only allowlisted, customer-scoped retail tools.
+5. Deterministic rules keep orders and tickets separate, filter citations, and gate handoff.
+6. The app returns a grounded answer, one clarification, or a pending handoff message.
 
-That baseline stays in place until a verified retail milestone replaces the corresponding path. Telecom Snowflake objects are retained for rollback.
-
-`run_retail_turn` is the retail orchestrator. It binds `customer_unique_id` and `as_of` from the session, allowlists retail tools, keeps order and ticket evidence separate, and validates cited source IDs. Streamlit still calls the telecom orchestrator. Escalation writes remain a later milestone.
+Telecom Snowflake objects, tools, and the previous Streamlit baseline remain available in Git history for rollback. Escalation writes remain a later milestone.
 
 ## Target retail flow
 
@@ -32,7 +30,7 @@ Orders and support tickets remain separate. An order can be delivered while a re
 
 | Path | Current responsibility | Retail migration change |
 |---|---|---|
-| `streamlit_app.py` | Telecom one-page chat UI | Keep the page; change selector, copy, as-of time, and receipts |
+| `streamlit_app.py` | Retail one-page chat UI | Simulated customer selector, replay clock, order table, chat, and separate diagnostics |
 | `src/servicing_agent/config.py` | Telecom constants and allowlists | Retail customer keys, tools, and search service |
 | `src/servicing_agent/agent/` | Telecom orchestration, prompts, guardrails, turn state | Retail routing, replay, and conflict rules |
 | `src/servicing_agent/tools/` | Customer, ticket, knowledge, escalation | Retail order, support, and public knowledge tools; keep tickets separate from orders |

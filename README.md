@@ -4,7 +4,7 @@ Local proof of concept for enterprise retail customer servicing. The approved do
 
 The active requirements are in [docs/requirements.md](docs/requirements.md) (v2.0). The approved architecture direction is [docs/Retail_Servicing_Agent_Cursor.md](docs/Retail_Servicing_Agent_Cursor.md). Telecom requirements v1.0 are archived in [docs/requirements_telecom_v1.md](docs/requirements_telecom_v1.md).
 
-The current running application is still the telecom baseline. Retail requirements are active. Olist is loaded into isolated `RAW_RETAIL` tables and `RETAIL` views. Retail order tools and Milestone 5 support/knowledge tools are implemented and not yet wired into orchestration. Telecom objects are kept for rollback.
+The current running application is the retail Streamlit chat. It uses `run_retail_turn`, the six verified demo customers, and a visible replay clock. Telecom objects, tools, and the previous Streamlit baseline remain in Git history for rollback.
 
 The stack is Python 3.13, Snowflake SQL, Cortex AI, Cortex Search, and Streamlit. Customer authorization is enforced in Python, outside the model.
 
@@ -31,15 +31,20 @@ Locked retail use cases:
 
 Orders and support tickets are separate entities. Changing the selected customer clears the chat.
 
-## Current telecom baseline
+## Current retail demo
 
-Until a verified retail milestone replaces it, the app still answers telecom account, ticket, and product questions for `CUST_1001` through `CUST_1006`.
+The Streamlit page now uses the retail session customer, replay clock, and `run_retail_turn`.
 
-| ID | Current telecom demo starting point |
+| Customer | Default replay time |
 |---|---|
-| UC01 | `CUST_1001` · “What is my plan and account status?” |
-| UC02 | `CUST_1001` has two tickets; the app should clarify which one |
-| UC04 | `CUST_1006` · prior full-month credit promise vs current outage policy |
+| A | 2018-08-21 00:00:00 |
+| B | 2018-04-01 12:00:00, with 2018-04-18 00:00:00 also available |
+| C | 2018-03-04 00:00:00 |
+| D | 2017-06-02 00:00:00 |
+| E | 2017-12-17 00:00:00 |
+| F | 2018-01-01 00:00:00 |
+
+Support history, approved policy text, and escalation writes remain unavailable until those later milestones are complete.
 
 ## Architecture
 
@@ -180,11 +185,10 @@ Not created yet, because candidate business content is still pending:
 
 ## Current limitations
 
-- The running app still uses telecom tools. Retail Snowflake tables and views are loaded.
 - Cursor MCP is still `ACCOUNTADMIN` until a restricted PAT is created by the candidate.
 - Duplicate escalation prevention is select-then-insert, so a concurrent race remains possible.
 - The candidate gold-set evaluation file is not authored yet.
-- Retail orchestration is implemented against the existing retrieval tools and is not yet wired into Streamlit.
-- Retail retrieval tools remain available independently of orchestration.
-- Support and knowledge infrastructure is ready for candidate-authored content. Retail Search is created only after approved public documents are loaded.
+- Support history and approved policy text are still pending candidate-authored content.
+- Escalation writes and the evaluation dashboard remain later milestones.
+- Retail Search is created only after approved public documents are loaded.
 - Salesforce, Agentforce, Agent Script, Service Cloud, and Data 360 remain proposed production options.

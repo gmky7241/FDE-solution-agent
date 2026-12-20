@@ -18,9 +18,14 @@ from servicing_agent.agent.guardrails import (
     retail_wants_human,
     validate_source_ids,
 )
+from servicing_agent.agent.observability import summarize_turn
 from servicing_agent.agent.prompts import retail_answer_prompt, retail_routing_prompt
 from servicing_agent.agent.state import evidence_ids, trace_step, turn_result
-from servicing_agent.config import RETAIL_ALLOWED_TOOLS, RETAIL_MAX_TOOL_CALLS
+from servicing_agent.config import (
+    RETAIL_ALLOWED_TOOLS,
+    RETAIL_MAX_TOOL_CALLS,
+    RETAIL_ORDER_PAGE_SIZE,
+)
 from servicing_agent.models.response import (
     ANSWER_SCHEMA,
     RETAIL_ROUTE_SCHEMA,
@@ -49,6 +54,14 @@ from servicing_agent.tools.support import (
     get_ticket_events,
     list_tickets,
 )
+from servicing_agent.ui.orders import (
+    customer_facing_order,
+    last_recorded_milestone,
+    replace_full_order_ids,
+    resolve_ordinal_order,
+    resolve_short_ref,
+    short_order_ref,
+)
 
 DISCOVERY_TOOLS = (
     "get_customer_profile",
@@ -72,6 +85,9 @@ PURCHASE_HISTORY_PHRASES = (
     "list my purchases",
     "show my purchases",
     "orders have i placed",
+    "show more orders",
+    "additional orders",
+    "more orders",
 )
 TICKET_DEPENDENT_TOOLS = {
     "get_ticket",
@@ -85,13 +101,16 @@ def run_retail_turn(
     session: RetailSession,
     prompt: str,
     history: list[dict[str, str]] | None = None,
+    displayed_order_ids: list[str] | None = None,
+    order_limit: int = RETAIL_ORDER_PAGE_SIZE,
 ) -> dict[str, Any]:
     started = time.perf_counter()
     trace: list[dict[str, Any]] = []
     history = history or []
+    displayed_order_ids = displayed_order_ids or []
     prompt = (prompt or "").strip()
     if not prompt:
-        return turn_result("Please enter a servicing question.", "clarify", trace, started)
+        return _finish_turn("Please enter a servicing question.", "clarify", trace, started)
 
     route = _route(conn, session, prompt, history, trace)
     tools = [tool for tool in route.get("tools", []) if tool in RETAIL_ALLOWED_TOOLS]
@@ -105,7 +124,11 @@ def run_retail_turn(
     elif len(explicit_orders) > 1:
         order_id = None
     else:
-        order_id = _clean_id(route.get("order_id"))
+        order_id = (
+            resolve_short_ref(prompt, displayed_order_ids)
+            or resolve_ordinal_order(prompt, displayed_order_ids)
+            or _clean_id(route.get("order_id"))
+        )
     ticket_id = _clean_id(route.get("ticket_id"))
     policy_id = _clean_id(route.get("policy_id"))
     search_query = route.get("search_query") or prompt
@@ -115,12 +138,37 @@ def run_retail_turn(
 
     orders = evidence.get("orders") or []
     tickets = evidence.get("tickets") or []
+    visible_orders = _visible_order_page(orders, displayed_order_ids, order_limit)
+    if not order_id:
+        visible_ids = [str(order.get("order_id")) for order in visible_orders]
+        order_id = resolve_short_ref(prompt, visible_ids) or resolve_ordinal_order(
+            prompt, visible_ids
+        )
+        if order_id and "get_order_details" in tools and not evidence.get("order"):
+            _execute_one(
+                conn,
+                session,
+                "get_order_details",
+                order_id,
+                ticket_id,
+                policy_id,
+                search_query,
+                evidence,
+                trace,
+            )
+    evidence["displayed_orders"] = visible_orders
     if _needs_order_clarification(prompt, order_id, orders):
+        refs = ", ".join(
+            f"{index}. {short_order_ref(str(order.get('order_id') or ''))}"
+            for index, order in enumerate(visible_orders, start=1)
+        )
         question = (
-            "Which order should I check: " + ", ".join(order["order_id"] for order in orders) + "?"
+            "Which order should I check? Choose from the recent orders shown"
+            + (f" ({refs})" if refs else "")
+            + ", reply with an order reference, or say which displayed order you mean."
         )
         trace.append(trace_step("clarification", "clarification_required", {"kind": "order"}))
-        return turn_result(question, "clarify", trace, started, evidence)
+        return _finish_turn(question, "clarify", trace, started, evidence)
     if _needs_ticket_clarification(prompt, ticket_id, tickets):
         question = (
             "Which support request should I check: "
@@ -128,10 +176,10 @@ def run_retail_turn(
             + "?"
         )
         trace.append(trace_step("clarification", "clarification_required", {"kind": "ticket"}))
-        return turn_result(question, "clarify", trace, started, evidence)
+        return _finish_turn(question, "clarify", trace, started, evidence)
 
     if order_id and _unavailable(evidence.get("order")):
-        return turn_result(
+        return _finish_turn(
             "I could not find that order for the selected customer.",
             "clarify",
             trace,
@@ -139,7 +187,7 @@ def run_retail_turn(
             evidence,
         )
     if ticket_id and _unavailable(evidence.get("ticket")):
-        return turn_result(
+        return _finish_turn(
             "I could not find that support request for the selected customer.",
             "clarify",
             trace,
@@ -149,7 +197,7 @@ def run_retail_turn(
 
     if retail_wants_human(prompt) or retail_is_high_risk(prompt):
         trace.append(trace_step("escalation_gate", "pending", {"reason": "handoff_required"}))
-        return turn_result(
+        return _finish_turn(
             "This request needs a person to review it. A handoff record is not created yet.",
             "escalate",
             trace,
@@ -157,12 +205,18 @@ def run_retail_turn(
             evidence,
         )
 
-    if route.get("needs_clarification") and route.get("clarifying_question"):
-        return turn_result(route["clarifying_question"], "clarify", trace, started, evidence)
+    if (
+        route.get("needs_clarification")
+        and route.get("clarifying_question")
+        and not order_id
+        and not ticket_id
+    ):
+        return _finish_turn(route["clarifying_question"], "clarify", trace, started, evidence)
 
-    answer, source_ids = _answer(conn, prompt, evidence, history, trace)
+    answer, source_ids = _answer(conn, prompt, evidence, history, trace, order_limit)
     answer = _append_limitations(prompt, evidence, answer)
-    return turn_result(answer, "answer", trace, started, evidence, source_ids=source_ids)
+    answer = replace_full_order_ids(answer, _order_ids(evidence))
+    return _finish_turn(answer, "answer", trace, started, evidence, source_ids=source_ids)
 
 
 def _route(
@@ -172,6 +226,7 @@ def _route(
     history: list[dict[str, str]],
     trace: list[dict[str, Any]],
 ) -> dict[str, Any]:
+    started = time.perf_counter()
     try:
         parsed = RetailRouteDecision.model_validate(
             complete_json(
@@ -189,12 +244,22 @@ def _route(
             trace_step(
                 "ai_complete_route",
                 "success",
-                {"intent": parsed.intent, "tools": parsed.tools},
+                {
+                    "intent": parsed.intent,
+                    "tools": parsed.tools,
+                    "ms": int((time.perf_counter() - started) * 1000),
+                },
             )
         )
         return parsed.model_dump()
     except Exception as exc:  # noqa: BLE001
-        trace.append(trace_step("ai_complete_route", "error", {"error": type(exc).__name__}))
+        trace.append(
+            trace_step(
+                "ai_complete_route",
+                "error",
+                {"error": type(exc).__name__, "ms": int((time.perf_counter() - started) * 1000)},
+            )
+        )
         return {
             "intent": "fallback",
             "tools": _fallback_tools(prompt),
@@ -449,13 +514,16 @@ def _answer(
     evidence: dict[str, Any],
     history: list[dict[str, str]],
     trace: list[dict[str, Any]],
+    order_limit: int,
 ) -> tuple[str, list[str]]:
     allowed = evidence_ids(evidence)
+    displayed = evidence.get("displayed_orders") or (evidence.get("orders") or [])[:order_limit]
     safe_evidence = {
         "session": evidence.get("session"),
         "profile": evidence.get("profile"),
-        "orders": evidence.get("orders"),
-        "order": evidence.get("order"),
+        "orders": [customer_facing_order(order) for order in displayed],
+        "order_count": len(evidence.get("orders") or []),
+        "order": (customer_facing_order(evidence["order"]) if evidence.get("order") else None),
         "items": evidence.get("items"),
         "payments": evidence.get("payments"),
         "reviews": evidence.get("reviews"),
@@ -469,15 +537,31 @@ def _answer(
         "tool_errors": evidence.get("tool_errors", []),
         "limitations": _limitation_notes(prompt, evidence),
     }
+    started = time.perf_counter()
     try:
         parsed = AnswerPayload.model_validate(
             complete_json(conn, retail_answer_prompt(prompt, safe_evidence, history), ANSWER_SCHEMA)
         )
         source_ids = validate_source_ids(parsed.source_ids, allowed)
-        trace.append(trace_step("ai_complete_answer", "success", {"source_ids": source_ids}))
+        trace.append(
+            trace_step(
+                "ai_complete_answer",
+                "success",
+                {
+                    "source_ids": source_ids,
+                    "ms": int((time.perf_counter() - started) * 1000),
+                },
+            )
+        )
         return parsed.answer or _fallback_answer(evidence), source_ids
     except Exception as exc:  # noqa: BLE001
-        trace.append(trace_step("ai_complete_answer", "error", {"error": type(exc).__name__}))
+        trace.append(
+            trace_step(
+                "ai_complete_answer",
+                "error",
+                {"error": type(exc).__name__, "ms": int((time.perf_counter() - started) * 1000)},
+            )
+        )
         return _fallback_answer(evidence), allowed
 
 
@@ -515,14 +599,16 @@ def _fallback_answer(evidence: dict[str, Any]) -> str:
     profile = evidence.get("profile") or {}
     if not profile or profile.get("available") is False:
         return "I could not load the selected customer at this replay time."
-    orders = evidence.get("orders") or []
-    order_ids = [order["order_id"] for order in orders if order.get("order_id")]
+    orders = evidence.get("displayed_orders") or evidence.get("orders") or []
+    refs = [
+        short_order_ref(str(order.get("order_id"))) for order in orders if order.get("order_id")
+    ]
     summary = (
         f"Customer {profile['customer_unique_id']} has "
         f"{profile.get('visible_order_count', 0)} visible orders at the session replay time."
     )
-    if order_ids:
-        return summary + " Visible order IDs: " + ", ".join(order_ids) + "."
+    if refs:
+        return summary + " Recent order references: " + ", ".join(refs) + "."
     return summary
 
 
@@ -536,6 +622,12 @@ def _limitation_notes(prompt: str, evidence: dict[str, Any]) -> list[str]:
             notes.append("Support history could not be retrieved.")
         elif tickets == [] or interactions in (None, []):
             notes.append("No visible support conversation is available for this customer.")
+    order = evidence.get("order") or {}
+    if order.get("order_id") and not _unavailable(order) and not order.get("delivery_visible"):
+        notes.append(
+            "Customer delivery is not recorded. The last recorded milestone is "
+            f"{last_recorded_milestone(order)}."
+        )
     if any(word in text for word in ("policy", "return", "refund", "guidance")):
         policy = evidence.get("policy")
         if "search_retail_guidance" in evidence.get("tool_errors", []) or not (
@@ -547,7 +639,32 @@ def _limitation_notes(prompt: str, evidence: dict[str, Any]) -> list[str]:
 
 def _append_limitations(prompt: str, evidence: dict[str, Any], answer: str) -> str:
     notes = _limitation_notes(prompt, evidence)
-    missing = [note for note in notes if note.lower() not in answer.lower()]
+    answer_text = answer.lower()
+    missing = []
+    for note in notes:
+        if note.lower() in answer_text:
+            continue
+        if note.startswith("Customer delivery is not recorded") and (
+            "delivery is not recorded" in answer_text
+            or "cannot be confirmed" in answer_text
+            or "cannot confirm" in answer_text
+        ):
+            continue
+        if note.startswith("Customer delivery is not recorded") and (
+            "last recorded milestone" in answer_text
+        ):
+            missing.append("Customer delivery is not recorded.")
+            continue
+        if note == "Approved policy text is not available." and (
+            "policy text is not available" in answer_text
+            or "policy is not available" in answer_text
+        ):
+            continue
+        if note == "No visible support conversation is available for this customer." and (
+            "no visible support conversation" in answer_text
+        ):
+            continue
+        missing.append(note)
     if not missing:
         return answer
     return answer.rstrip() + " " + " ".join(missing)
@@ -600,6 +717,47 @@ def _unavailable(value: Any) -> bool:
     return isinstance(value, dict) and value.get("available") is False
 
 
+def _order_ids(evidence: dict[str, Any]) -> list[str]:
+    ids: list[str] = []
+    for order in evidence.get("orders") or []:
+        if order.get("order_id"):
+            ids.append(str(order["order_id"]))
+    order = evidence.get("order") or {}
+    if order.get("order_id"):
+        ids.append(str(order["order_id"]))
+    return ids
+
+
 def _clean_id(value: Any) -> str | None:
     text = str(value or "").strip()
     return text or None
+
+
+def _visible_order_page(
+    orders: list[dict[str, Any]], displayed_order_ids: list[str], order_limit: int
+) -> list[dict[str, Any]]:
+    if displayed_order_ids:
+        by_id = {str(order.get("order_id")): order for order in orders}
+        selected = [by_id[order_id] for order_id in displayed_order_ids if order_id in by_id]
+        if selected:
+            return selected
+    return orders[: max(order_limit, 1)]
+
+
+def _finish_turn(
+    answer: str,
+    action: str,
+    trace: list[dict[str, Any]],
+    started: float,
+    evidence: dict[str, Any] | None = None,
+    source_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    result = turn_result(answer, action, trace, started, evidence, source_ids=source_ids)
+    result["diagnostics"] = summarize_turn(
+        result["trace"],
+        latency_ms=result["latency_ms"],
+        action=result["action"],
+        source_ids=result["source_ids"],
+    )
+    result["displayed_orders"] = (evidence or {}).get("displayed_orders") or []
+    return result

@@ -1,0 +1,68 @@
+"""Sanitized per-turn diagnostics for the retail agent."""
+
+from __future__ import annotations
+
+from typing import Any
+
+MODEL_TOOLS = {"ai_complete_route", "ai_complete_answer"}
+SEARCH_TOOLS = {"search_retail_guidance", "get_applicable_policy"}
+SQL_TOOLS = {
+    "get_customer_profile",
+    "list_customer_orders",
+    "get_order_details",
+    "get_order_items",
+    "get_payment_summary",
+    "get_order_reviews",
+    "list_tickets",
+    "get_ticket",
+    "get_ticket_events",
+    "get_interactions",
+}
+
+
+def _step_ms(step: dict[str, Any]) -> int:
+    detail = step.get("detail") or {}
+    value = detail.get("ms")
+    return int(value) if isinstance(value, int | float) else 0
+
+
+def summarize_turn(
+    trace: list[dict[str, Any]],
+    *,
+    latency_ms: int,
+    action: str,
+    source_ids: list[str],
+) -> dict[str, Any]:
+    routing_ms = 0
+    answer_ms = 0
+    sql_ms = 0
+    search_ms = 0
+    model_calls = 0
+    tool_outcomes: list[dict[str, str]] = []
+    for step in trace:
+        tool = str(step.get("tool") or "")
+        outcome = str(step.get("outcome") or "")
+        elapsed = _step_ms(step)
+        if tool in MODEL_TOOLS:
+            model_calls += 1
+        if tool == "ai_complete_route":
+            routing_ms += elapsed
+        elif tool == "ai_complete_answer":
+            answer_ms += elapsed
+        elif tool in SEARCH_TOOLS:
+            search_ms += elapsed
+        elif tool in SQL_TOOLS:
+            sql_ms += elapsed
+        if tool:
+            tool_outcomes.append({"tool": tool, "outcome": outcome})
+    return {
+        "routing_ms": routing_ms,
+        "sql_ms": sql_ms,
+        "search_ms": search_ms,
+        "answer_ms": answer_ms,
+        "latency_ms": latency_ms,
+        "model_calls": model_calls,
+        "tool_outcomes": tool_outcomes,
+        "evidence_ids": list(source_ids),
+        "action": action,
+    }
