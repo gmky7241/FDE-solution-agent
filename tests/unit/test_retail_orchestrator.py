@@ -172,7 +172,7 @@ def test_retail_turn_uses_session_identity_and_valid_citations(monkeypatch):
     result = run_retail_turn(
         object(),
         SESSION,
-        f"Where is order {ORDER_ONE}?",
+        f"Summarize order {ORDER_ONE}.",
         history=[{"role": "user", "content": " earlier question"}],
     )
     assert result["action"] == "answer"
@@ -180,7 +180,7 @@ def test_retail_turn_uses_session_identity_and_valid_citations(monkeypatch):
     assert result["invalid_citations"] == 1
     assert "in transit" not in result["answer"]
     assert "INVENTED_SOURCE" not in result["source_ids"]
-    assert CUSTOMER in calls[0]
+    assert all(CUSTOMER not in call for call in calls)
     assert "2018-04-01 12:00:00" in calls[0]
     assert "earlier question" in calls[0]
     assert ORDER_ONE not in result["answer"]
@@ -209,8 +209,7 @@ def test_multiple_orders_require_clarification(monkeypatch):
     )
     result = run_retail_turn(object(), SESSION, "Where is my order?")
     assert result["action"] == "clarify"
-    assert "371616" in result["answer"]
-    assert "40e7ca" in result["answer"]
+    assert [row["reference"] for row in result["order_rows"]] == ["371616", "40e7ca"]
     assert ORDER_ONE not in result["answer"]
     assert ORDER_TWO not in result["answer"]
 
@@ -434,10 +433,12 @@ def test_historical_payment_question_is_not_escalated(monkeypatch):
     )
     result = run_retail_turn(object(), SESSION, f"How was payment made on order {ORDER_ONE}?")
     assert result["action"] == "answer"
+    assert "R$ 76,17" in result["answer"] and "do not confirm settlement" in result["answer"]
+    assert "was paid" not in result["answer"]
     assert result["receipt"] is None
 
 
-def test_payment_fallback_rejects_bad_citations_and_unavailable_data(monkeypatch):
+def test_payment_uses_only_retrieved_records_and_rejects_unavailable_data(monkeypatch):
     def complete(_conn, prompt, _schema):
         if "You route a retail" in prompt:
             return {"intent": "payment", "tools": ["get_payment_summary"]}
@@ -451,7 +452,7 @@ def test_payment_fallback_rejects_bad_citations_and_unavailable_data(monkeypatch
     question = f"How was order {ORDER_ONE} paid?"
     result = run_retail_turn(object(), SESSION, question)
     assert result["action"] == "answer" and result["source_ids"] == [ORDER_ONE]
-    assert result["invalid_citations"] == 1 and result["diagnostics"]["fallback"]
+    assert result["diagnostics"]["model_calls"] == 1 and not result["invalid_citations"]
     assert "unverified-token" not in result["answer"] and "credit card" in result["answer"]
     _patch_runtime(monkeypatch)
     missing = run_retail_turn(object(), SESSION, question)
@@ -519,9 +520,9 @@ def test_order_listing_avoids_second_inference(monkeypatch):
     result = run_retail_turn(object(), SESSION, "List my purchases.")
     outcomes = {step["tool"]: step["outcome"] for step in result["trace"]}
     assert "ai_complete_answer" not in outcomes
-    assert "2 visible orders" in result["answer"]
+    assert "2 orders" in result["answer"]
     assert ORDER_ONE not in result["answer"]
-    assert "371616" in result["answer"]
+    assert result["order_rows"][0]["reference"] == "371616"
 
 
 def test_ordinal_follow_up_uses_displayed_orders(monkeypatch):
@@ -560,7 +561,8 @@ def test_ordinal_follow_up_uses_displayed_orders(monkeypatch):
     assert seen == [ORDER_TWO]
     assert result["action"] == "answer"
     assert result["diagnostics"]["action"] == "answer"
-    assert result["diagnostics"]["model_calls"] == 2
+    assert result["diagnostics"]["model_calls"] == 1
+    assert "carrier handoff" in result["answer"] and "in transit" not in result["answer"]
 
 
 def test_short_order_reference_uses_displayed_orders(monkeypatch):
@@ -670,6 +672,66 @@ def test_order_id_and_citation_helpers():
     assert mentioned_order_ids(f"Check {ORDER_ONE} and {ORDER_ONE}") == [ORDER_ONE]
     assert validate_source_ids(["INVENTED"], [ORDER_ONE, "SRC_DELIVERY"]) == []
     assert validate_source_ids([ORDER_ONE], [ORDER_ONE, "SRC_DELIVERY"]) == [ORDER_ONE]
+
+
+def test_item_followup_resolves_before_dependent_reads_and_handles_nulls(monkeypatch):
+    monkeypatch.setattr("servicing_agent.agent.retail_orchestrator.complete_json", lambda *_: {})
+    seen = []
+
+    def items(_conn, session, order_id):
+        seen.append((session, order_id))
+        return [
+            {
+                "order_item_id": 1,
+                "price": Decimal("59.99"),
+                "freight_value": None,
+                "product_weight_g": 0,
+                "product_category_name_english": "sports_leisure",
+            }
+        ]
+
+    def order(_conn, _session, order_id):
+        return _order(order_id).model_copy(update={"freight_total": None})
+
+    _patch_runtime(
+        monkeypatch,
+        orders=lambda *_: [_order(ORDER_ONE), _order(ORDER_TWO)],
+        items=items,
+        order=order,
+    )
+    first = run_retail_turn(None, SESSION, "What are the product dimensions and freight?")
+    assert first["action"] == "clarify" and not seen
+    selected = run_retail_turn(None, SESSION, "2", context=first["context"])
+    assert selected["action"] == "answer"
+    assert "Sports & leisure" in selected["answer"]
+    assert "R$ 59,99" in selected["answer"] and "freight: Not recorded" in selected["answer"]
+    assert "Weight: 0 g" in selected["answer"] and "height: not recorded" in selected["answer"]
+    follow = run_retail_turn(None, SESSION, "How much was freight?", context=selected["context"])
+    assert follow["source_ids"] == [ORDER_TWO]
+    assert seen == [(SESSION, ORDER_TWO)] * 2
+    other = run_retail_turn(None, SESSION, "What are the item prices for order 371616?")
+    assert other["source_ids"] == [ORDER_ONE] and seen[-1] == (SESSION, ORDER_ONE)
+
+
+def test_unknown_reference_does_not_default_to_the_only_order(monkeypatch):
+    monkeypatch.setattr("servicing_agent.agent.retail_orchestrator.complete_json", lambda *_: {})
+    _patch_runtime(monkeypatch)
+    unknown = run_retail_turn(None, SESSION, "Where is order 000000?")
+    assert unknown["action"] == "clarify" and not unknown["source_ids"]
+    assert not unknown["context"]["order_id"] and "371616" not in unknown["answer"]
+
+
+def test_conflicting_dates_are_not_presented_as_a_certain_delivery(monkeypatch):
+    monkeypatch.setattr("servicing_agent.agent.retail_orchestrator.complete_json", lambda *_: {})
+    _patch_runtime(
+        monkeypatch,
+        order=lambda *_: _order(ORDER_ONE).model_copy(
+            update={"chronology_flags": ["carrier_before_approval"]}
+        ),
+    )
+    result = run_retail_turn(None, SESSION, "Where is my order?")
+    assert result["reason"] == "conflicting_evidence"
+    assert "conflicting dates" in result["answer"] and "days past" not in result["answer"]
 
 
 def test_product_guide_is_item_bound_and_retrieved_directives_cannot_act(monkeypatch):

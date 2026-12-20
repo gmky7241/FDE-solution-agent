@@ -93,3 +93,25 @@ def test_chronology_flags_ignore_future_delivery():
     assert "delivered_before_purchase" in chronology_flags(
         visible_inconsistent, datetime(2018, 3, 5, 0, 0, 0)
     )
+
+
+def test_missing_intermediate_dates_do_not_hide_a_conflict():
+    as_of = datetime(2018, 4, 1, 12)
+    row = dict(B_ORDER, order_approved_at=None, order_delivered_carrier_date=datetime(2018, 3, 1))
+    assert chronology_flags(row, as_of) == ["carrier_before_purchase"]
+    row = dict(
+        B_ORDER,
+        order_delivered_carrier_date=None,
+        order_delivered_customer_date=datetime(2018, 3, 4, 9),
+    )
+    assert chronology_flags(row, as_of) == ["delivered_before_approval"]
+
+
+def test_no_items_does_not_imply_a_free_order():
+    session = RetailSession(
+        customer_unique_id=B_ORDER["customer_unique_id"], as_of=datetime(2018, 4, 1)
+    )
+    order = _visible_order_row(dict(B_ORDER, item_count=0, item_total=0, freight_total=0), session)
+    assert order and order.item_total is None and order.freight_total is None
+    order = _visible_order_row(dict(B_ORDER, item_total=None, freight_total=0), session)
+    assert order and order.item_total is None and order.freight_total == 0

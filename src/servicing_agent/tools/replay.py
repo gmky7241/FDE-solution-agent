@@ -36,6 +36,10 @@ def chronology_flags(row: dict[str, Any], as_of: datetime) -> list[str]:
         flags.append("approved_before_purchase")
     if approved and carrier and carrier < approved:
         flags.append("carrier_before_approval")
+    if purchase and carrier and carrier < purchase:
+        flags.append("carrier_before_purchase")
+    if approved and delivered and delivered < approved:
+        flags.append("delivered_before_approval")
     if carrier and delivered and delivered < carrier:
         flags.append("delivered_before_carrier")
     if purchase and delivered and delivered < purchase:

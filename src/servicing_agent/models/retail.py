@@ -49,8 +49,9 @@ class OrderSummary(BaseModel):
     delivery_delay_days: int | None
     chronology_flags: list[str] = Field(default_factory=list)
     item_count: int
-    item_total: Decimal
-    freight_total: Decimal
+    item_total: Decimal | None
+    freight_total: Decimal | None
+    categories: str | None = None
     payment_count: int | None
     payment_total: Decimal | None
     payment_types: str | None
@@ -63,8 +64,8 @@ class OrderItem(BaseModel):
     product_id: str
     seller_id: str
     shipping_limit_date: datetime | None
-    price: Decimal
-    freight_value: Decimal
+    price: Decimal | None
+    freight_value: Decimal | None
     product_category_name: str | None
     product_category_name_english: str | None
     product_weight_g: int | None
@@ -79,7 +80,7 @@ class PaymentSummary(BaseModel):
     available: Literal[True] = True
     order_id: str
     payment_count: int
-    payment_total: Decimal
+    payment_total: Decimal | None
     payment_types: str | None
     record_kind: Literal["historical_order_payment"] = "historical_order_payment"
     payment_timestamp_available: Literal[False] = False

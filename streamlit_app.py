@@ -7,26 +7,20 @@ from servicing_agent.agent.retail_orchestrator import run_retail_turn
 from servicing_agent.config import RETAIL_DEMO_CUSTOMERS, RETAIL_ORDER_PAGE_SIZE
 from servicing_agent.models.retail import RetailSession
 from servicing_agent.tools import escalation_retail as handoff
-from servicing_agent.ui.orders import order_choice_label, order_table_rows, short_order_ref
-from servicing_agent.ui.runtime import (
-    load_order_categories,
-    load_visible_orders,
-    open_retail_connection,
-    parse_as_of,
-)
+from servicing_agent.ui.orders import short_order_ref
+from servicing_agent.ui.runtime import open_retail_connection, parse_as_of
 
-st.set_page_config(page_title="Customer servicing", page_icon=":material/support_agent:")
+st.set_page_config(page_title="Order support", page_icon=":material/support_agent:")
 
-st.session_state.setdefault("messages", [])
-st.session_state.setdefault("diagnostics", [])
 st.session_state.setdefault("session_key", None)
-st.session_state.setdefault("order_limit", RETAIL_ORDER_PAGE_SIZE)
-st.session_state.setdefault("pending_prompt", None)
-
-st.title("Customer servicing")
-st.caption("Simulated customer identity and historical replay. This is not production sign-in.")
 
 CUSTOMERS = {row["key"]: row for row in RETAIL_DEMO_CUSTOMERS}
+SUGGESTIONS = {
+    "orders": ("receipt_long", "Show my recent orders"),
+    "track": ("local_shipping", "Where is my latest order?"),
+    "items": ("inventory_2", "Show item prices and freight"),
+    "payment": ("payments", "How did I pay?"),
+}
 
 
 def reset_conversation() -> None:
@@ -36,16 +30,49 @@ def reset_conversation() -> None:
     st.session_state.pending_prompt = None
     st.session_state.context = {}
     st.session_state.offer = None
-    st.session_state.categories = {}
-    for key in ("order_selector", "handoff_reference", "visible_orders", "chat_prompt"):
+    for key in ("handoff_reference", "chat_prompt", "developer_diagnostics"):
         st.session_state.pop(key, None)
 
 
+def ask(question: str) -> None:
+    st.session_state.pending_prompt = question
+
+
+def show_more() -> None:
+    latest = st.session_state.messages[-1]
+    st.session_state.order_limit += RETAIL_ORDER_PAGE_SIZE
+    latest["limit"] = st.session_state.order_limit
+    st.session_state.context["displayed_order_ids"] = latest["choices"][: latest["limit"]]
+
+
 def show_message(message: dict[str, Any], index: int) -> None:
-    with st.chat_message(message["role"]):
+    avatar = ":material/support_agent:" if message["role"] == "assistant" else ":material/person:"
+    with st.chat_message(message["role"], avatar=avatar):
         st.text(message["content"])
+        if rows := message.get("rows"):
+            active = index == len(st.session_state.messages) - 1
+            with st.container(gap="xxsmall"):
+                for row in rows[: message["limit"]]:
+                    n = row["choice"]
+                    label = (
+                        f"{n} · {row['category']} · {row['purchased']} · {row['amount']} "
+                        f"· {row['progress']} · #{row['reference']}"
+                    )
+                    if active:
+                        st.button(
+                            label,
+                            type="tertiary",
+                            key=f"order_{index}_{n}",
+                            on_click=ask,
+                            args=(f"Order {n}",),
+                            wrap=True,
+                        )
+                    else:
+                        st.text(label)
+                if active and len(rows) > message["limit"]:
+                    st.button("Show more orders", key="show_more_orders", on_click=show_more)
         if message.get("refs") or message.get("citations"):
-            with st.expander("Evidence references", key=f"history_evidence_{index}"):
+            with st.expander("Sources", type="compact", key=f"history_evidence_{index}"):
                 for citation in message.get("citations", []):
                     st.text(
                         f"{citation['title']} · {citation['version']} · effective {citation['effective_from']} · {citation['source_id']} (synthetic)"
@@ -62,14 +89,18 @@ def show_receipt(receipt: dict[str, Any]) -> str:
     )
 
 
-with st.sidebar:
+with st.container(gap="xxsmall"):
+    identity = st.empty()
+    controls = st.expander("Demo Controls", type="compact", key="demo_controls")
+
+with controls:
     selected_key = st.selectbox(
-        "Session customer",
+        "Simulated customer",
         options=list(CUSTOMERS),
         format_func=lambda key: CUSTOMERS[key]["label"],
         key="customer_selector",
     )
-    if selected_key is None:
+    if selected_key is None or selected_key not in CUSTOMERS:
         st.error("Select a session customer.", title="Customer required")
         st.stop()
     as_of_label = st.selectbox(
@@ -77,10 +108,11 @@ with st.sidebar:
         options=list(CUSTOMERS[selected_key]["as_of_options"]),
         key="replay_selector",
     )
-    if as_of_label is None:
+    if as_of_label is None or as_of_label not in CUSTOMERS[selected_key]["as_of_options"]:
         st.error("Select a replay time.", title="Replay time required")
         st.stop()
     st.caption("Changing the customer or replay time clears the conversation.")
+    st.button("Start a new chat", key="new_chat", on_click=reset_conversation)
 
 session_key = f"{selected_key}|{as_of_label}"
 if st.session_state.session_key != session_key:
@@ -91,86 +123,49 @@ session = RetailSession(
     customer_unique_id=CUSTOMERS[selected_key]["customer_unique_id"],
     as_of=parse_as_of(as_of_label),
 )
-try:
-    with st.spinner("Checking order history"):
-        conn = open_retail_connection()
-        if "visible_orders" not in st.session_state:
-            st.session_state.visible_orders = load_visible_orders(conn, session)
-        visible_orders = st.session_state.visible_orders
-        shown_orders = visible_orders[: st.session_state.order_limit]
-        categories = st.session_state.categories
-        missing = [o for o in shown_orders if o["order_id"] not in categories]
-        if missing:
-            categories.update(load_order_categories(conn, session, missing))
-except Exception:  # noqa: BLE001
-    st.error("The servicing database is unavailable or the session could not be verified.")
-    st.stop()
-displayed_order_ids = [str(order["order_id"]) for order in shown_orders]
+identity.caption(
+    f"Simulated identity: {CUSTOMERS[selected_key]['label']} · Replay: {session.as_of:%d %b %Y, %H:%M}"
+)
 
 if handoff.enabled():
-    with st.sidebar:
+    with st.expander("Check a handoff", type="compact"):
         reference = st.text_input("Handoff reference", key="handoff_reference")
         if st.button("Check handoff status", disabled=not reference.strip(), key="check_status"):
             try:
-                receipt = handoff.status(conn, session, reference.strip().upper())
+                receipt = handoff.status(
+                    open_retail_connection(), session, reference.strip().upper()
+                )
                 st.text(
                     show_receipt(receipt) if receipt else "No matching handoff at this replay time."
                 )
             except Exception:  # noqa: BLE001
                 st.warning("Could not verify handoff status.")
 
-st.caption(
-    f"{CUSTOMERS[selected_key]['label']} · replay `{as_of_label}` · "
-    f"{len(visible_orders)} visible {'order' if len(visible_orders) == 1 else 'orders'}"
-)
-
-if shown_orders:
-    st.dataframe(
-        order_table_rows(shown_orders, categories),
-        hide_index=True,
-        alt="Recent orders visible for the selected customer at the replay time",
-        column_config={
-            "choice": "No.",
-            "reference": "Reference",
-            "purchased": "Purchased",
-            "category": "Category",
-            "amount": "Amount",
-            "progress": "Last recorded milestone",
-        },
-    )
-    if len(visible_orders) > len(shown_orders) and st.button(
-        "Show more orders", key="show_more_orders"
-    ):
-        st.session_state.order_limit += RETAIL_ORDER_PAGE_SIZE
-        st.rerun()
-    selected_choice = st.selectbox(
-        "Select an order",
-        options=[
-            "",
-            *[
-                order_choice_label(order, index)
-                for index, order in enumerate(shown_orders, start=1)
-            ],
-        ],
-        key="order_selector",
-    )
-    if selected_choice and st.button("Ask about selected order", key="ask_selected_order"):
-        index = int(selected_choice.split(".", 1)[0])
-        selected_id = str(shown_orders[index - 1]["order_id"])
-        st.session_state.pending_prompt = f"Where is order {short_order_ref(selected_id)}?"
-        st.rerun()
-else:
-    st.caption("No orders are visible for this customer at the selected replay time.")
-
-for index, message in enumerate(st.session_state.messages):
-    show_message(message, index)
-
 typed_prompt = st.chat_input(
-    "Ask about purchases, an order, delivery evidence, or a policy",
+    "Ask about an order, delivery, payment or review",
     key="chat_prompt",
     submit_mode="disable",
 )
 prompt = st.session_state.pending_prompt or typed_prompt
+if not st.session_state.messages and not prompt:
+    st.title("How can I help with your order?")
+    with st.grid(2, min_column_width=260, gap="small"):
+        for key, (icon, question) in SUGGESTIONS.items():
+            st.button(
+                question,
+                icon=f":material/{icon}:",
+                key=f"suggest_{key}",
+                on_click=ask,
+                args=(question,),
+                wrap=True,
+                width="stretch",
+            )
+else:
+    st.subheader("Order support")
+
+for index, message in enumerate(st.session_state.messages):
+    show_message(message, index)
+
 if prompt:
     st.session_state.pending_prompt = None
     st.session_state.offer = None
@@ -181,39 +176,49 @@ if prompt:
     st.session_state.messages.append({"role": "user", "content": prompt})
     show_message(st.session_state.messages[-1], len(st.session_state.messages) - 1)
     try:
-        with st.spinner("Checking the selected customer"):
+        with st.spinner("Checking your records…"):
             result = run_retail_turn(
-                conn,
+                open_retail_connection(),
                 session,
                 prompt,
                 history=history,
-                displayed_order_ids=displayed_order_ids,
                 order_limit=st.session_state.order_limit,
                 context=st.session_state.context,
             )
     except Exception:  # noqa: BLE001
         st.session_state.context = {}
-        st.error("The servicing request could not be completed.", title="Request failed")
+        st.error("I couldn’t check your records. Please try again.", title="Request failed")
         st.stop()
     st.session_state.context = result.get("context") or {}
     st.session_state.offer = handoff.prepare_offer(session, result)
     if result["action"] == "escalate" and not st.session_state.offer:
         result["answer"] += " Handoff submission is unavailable."
-    labels = {o["order_id"]: f"Order {short_order_ref(o['order_id'])}" for o in visible_orders}
+    labels = {
+        o["order_id"]: f"Order {short_order_ref(o['order_id'])}" for o in result["displayed_orders"]
+    }
+    if selected := st.session_state.context.get("order_id"):
+        labels[selected] = f"Order {short_order_ref(selected)}"
     labels[session.customer_unique_id] = "Customer profile"
+    if result.get("order_rows"):
+        st.session_state.order_limit = len(result["displayed_orders"])
     st.session_state.messages.append(
         {
             "role": "assistant",
             "content": result["answer"],
+            "rows": result.get("order_rows"),
+            "choices": result.get("order_choices"),
+            "limit": st.session_state.order_limit,
             "refs": [
                 labels.get(k, k if len(k) < 32 else f"Record …{k[-6:]}")
                 for k in result["source_ids"]
-            ],
+            ]
+            if not result.get("order_rows")
+            else [],
             "citations": result.get("citations", []),
         }
     )
-    show_message(st.session_state.messages[-1], len(st.session_state.messages) - 1)
     st.session_state.diagnostics.append(result.get("diagnostics") or {})
+    st.rerun()
 
 offer = st.session_state.offer
 if offer and handoff.enabled():
@@ -257,7 +262,9 @@ if offer and handoff.enabled():
         )
         st.rerun()
 
-trace_panel = st.expander("Developer diagnostics", key="developer_diagnostics", on_change="rerun")
+trace_panel = controls.expander(
+    "Developer diagnostics", key="developer_diagnostics", on_change="rerun"
+)
 if trace_panel.open:
     with trace_panel:
         st.caption("These rows are session observations, not evaluation scores.")

@@ -7,7 +7,14 @@ from typing import Any
 
 from servicing_agent.agent.state import trace_step
 from servicing_agent.services.cortex_ai import complete_json
-from servicing_agent.ui.orders import last_recorded_milestone, short_order_ref
+from servicing_agent.ui.orders import (
+    brl,
+    category_label,
+    format_amount,
+    format_purchase_date,
+    last_recorded_milestone,
+    short_order_ref,
+)
 
 EXCERPT_SCHEMA = {
     "type": "json",
@@ -60,11 +67,27 @@ def next_step(text: str) -> bool:
 
 
 def order_fact(order: dict[str, Any]) -> str:
-    fact = f"Order {short_order_ref(order['order_id'])}: last recorded milestone — {last_recorded_milestone(order)}."
-    if not order.get("delivery_visible"):
-        fact += " Customer delivery is not recorded and cannot be confirmed."
-    if order.get("overdue_days"):
-        fact += f" The estimated delivery date was {order['overdue_days']} days ago."
+    ref = short_order_ref(order["order_id"])
+    if order.get("chronology_flags"):
+        return f"Order {ref} has conflicting dates. I can’t verify the delivery timeline."
+    estimate = format_purchase_date(order.get("order_estimated_delivery_date"))
+    delivered = format_purchase_date(order.get("order_delivered_customer_date"))
+    if delivered and order.get("delivery_visible"):
+        fact = f"Order {ref} was recorded as delivered on {delivered}."
+        delay = order.get("delivery_delay_days")
+        if delay is not None and estimate:
+            days = f"{abs(delay)} {'day' if abs(delay) == 1 else 'days'}"
+            comparison = f"{days} late" if delay > 0 else f"{days} early" if delay else "on time"
+            return f"{fact} Estimated delivery was {estimate} ({comparison})."
+    else:
+        fact = f"Order {ref}: the last recorded milestone was {last_recorded_milestone(order)}."
+        fact += " Customer delivery is not recorded, so its current location cannot be confirmed."
+    if not estimate:
+        return fact + " No estimated delivery date is recorded."
+    fact += f" Estimated delivery: {estimate}."
+    overdue = order.get("overdue_days")
+    if overdue and not delivered:
+        fact += f" That’s {overdue} {'day' if overdue == 1 else 'days'} past the estimate."
     return fact
 
 
@@ -72,17 +95,73 @@ def payment_fact(order: dict[str, Any], payment: dict[str, Any]) -> str | None:
     if (
         not order.get("order_id")
         or payment.get("order_id") != order["order_id"]
-        or not payment.get("payment_types")
-        or payment.get("payment_total") is None
+        or payment.get("available") is False
     ):
         return None
-    methods = ", ".join(
-        value.strip().replace("_", " ") for value in payment["payment_types"].split(",")
+    methods = list(
+        dict.fromkeys(
+            value.strip().replace("_", " ")
+            for value in (payment.get("payment_types") or "").split(",")
+            if value.strip()
+        )
     )
+    total = payment.get("payment_total")
+    if not methods and total is None:
+        return None
+    split = " The amount per method isn’t available." if len(methods) > 1 else ""
     return (
-        f"Order {short_order_ref(order['order_id'])}: recorded payment methods: {methods}. "
-        f"Recorded total: {payment['payment_total']:.2f}. These historical records do not confirm settlement or refunds."
+        f"Order {short_order_ref(order['order_id'])}: recorded payment methods: {', '.join(methods) or 'not recorded'}. "
+        f"Recorded total: {brl(total)}.{split} These historical records do not confirm settlement or refunds."
     )
+
+
+def item_facts(order: dict[str, Any], items: list[dict[str, Any]], prompt: str) -> str:
+    lines = [f"Order {short_order_ref(order['order_id'])}"]
+    attributes = re.search(
+        r"weight|weigh|size|dimension|length|height|width|attribute|spec|heavy|measure|details",
+        prompt,
+        re.IGNORECASE,
+    )
+    if re.search(r"\b(?:name|brand|model)s?\b", prompt, re.IGNORECASE):
+        lines.append("Product names, brands and models aren’t in the order records.")
+    for item in items:
+        category = category_label(
+            item.get("product_category_name_english") or item.get("product_category_name")
+        )
+        lines.append(
+            f"Item {item['order_item_id']} · {category} — {brl(item.get('price'))} "
+            f"+ freight: {brl(item.get('freight_value'))}"
+        )
+        if attributes:
+            values = []
+            for field, unit in (
+                ("weight", "g"),
+                ("length", "cm"),
+                ("width", "cm"),
+                ("height", "cm"),
+            ):
+                value = item.get(f"product_{field}_{unit}")
+                label = f"{value} {unit}" if value is not None else "not recorded"
+                values.append(f"{field}: {label}")
+            lines.append(" · ".join(values).capitalize())
+    total = format_amount(order.get("item_total"), order.get("freight_total"))
+    lines.append(f"Items including freight: {total}")
+    return "\n".join(lines)
+
+
+def review_facts(order: dict[str, Any], reviews: list[dict[str, Any]]) -> str:
+    lines = [f"Reviews for order {short_order_ref(order['order_id'])}"]
+    for review in reviews:
+        score = review.get("review_score")
+        rating = f"{score}/5" if score is not None else "Rating not recorded"
+        date = format_purchase_date(review.get("review_answer_timestamp"))
+        text = " — ".join(
+            str(review[k]).strip()
+            for k in ("review_comment_title", "review_comment_message")
+            if (review.get(k) or "").strip()
+        )
+        lines.append(f"{date} · {rating}\n" + (f"“{text}”" if text else "No written comment."))
+    return "\n".join(lines)
 
 
 def servicing_answer(

@@ -31,9 +31,27 @@ def short_order_ref(order_id: str) -> str:
     return text[-6:] if len(text) >= 6 else text
 
 
+def brl(value: Any) -> str:
+    if value is None:
+        return "Not recorded"
+    amount = f"{Decimal(str(value)):,.2f}".translate(str.maketrans(".,", ",."))
+    return f"R$ {amount}"
+
+
 def format_amount(item_total: Any, freight_total: Any) -> str:
-    total = Decimal(str(item_total or 0)) + Decimal(str(freight_total or 0))
-    return f"{total:.2f}"
+    if item_total is None or freight_total is None:
+        return "Not recorded"
+    return brl(Decimal(str(item_total)) + Decimal(str(freight_total)))
+
+
+def category_label(name: str | None) -> str:
+    return (
+        (name or "Category not recorded")
+        .replace("_", " ")
+        .replace("costruction tools tools", "construction tools")
+        .replace("sports leisure", "sports & leisure")
+        .capitalize()
+    )
 
 
 def format_purchase_date(value: Any) -> str:
@@ -44,6 +62,8 @@ def format_purchase_date(value: Any) -> str:
 
 
 def customer_progress_text(order: dict[str, Any]) -> str:
+    if order.get("chronology_flags"):
+        return "Conflicting dates"
     if order.get("delivery_visible") or order.get("order_delivered_customer_date"):
         return "Customer delivery recorded"
     if order.get("order_delivered_carrier_date"):
@@ -69,15 +89,9 @@ def last_recorded_milestone(order: dict[str, Any]) -> str:
     return "no recorded milestone"
 
 
-def order_choice_label(order: dict[str, Any], index: int) -> str:
-    return (
-        f"{index}. {short_order_ref(str(order.get('order_id') or ''))} · "
-        f"{format_purchase_date(order.get('order_purchase_timestamp'))} · "
-        f"{customer_progress_text(order)} · {format_amount(order.get('item_total'), order.get('freight_total'))}"
-    )
-
-
 def mentioned_ordinal(prompt: str) -> int | None:
+    if re.fullmatch(r"\s*#?\d{1,2}\s*", prompt):
+        return int(prompt.strip().lstrip("#"))
     match = ORDINAL_RE.search(prompt or "")
     if not match:
         return None
@@ -123,6 +137,9 @@ def customer_facing_order(order: dict[str, Any]) -> dict[str, Any]:
         "last_recorded_milestone": last_recorded_milestone(order),
         "delivery_visible": bool(order.get("delivery_visible")),
         "estimated_delivery": format_purchase_date(order.get("order_estimated_delivery_date")),
+        "recorded_delivery": format_purchase_date(order.get("order_delivered_customer_date")),
+        "overdue_days": order.get("overdue_days"),
+        "delivery_delay_days": order.get("delivery_delay_days"),
         "item_count": order.get("item_count"),
     }
 
@@ -135,10 +152,7 @@ def replace_full_order_ids(answer: str, order_ids: list[str]) -> str:
     return text
 
 
-def order_table_rows(
-    orders: list[dict[str, Any]], categories: dict[str, str] | None = None
-) -> list[dict[str, str]]:
-    categories = categories or {}
+def order_table_rows(orders: list[dict[str, Any]]) -> list[dict[str, str]]:
     rows: list[dict[str, str]] = []
     for index, order in enumerate(orders, start=1):
         order_id = str(order.get("order_id") or "")
@@ -147,13 +161,11 @@ def order_table_rows(
                 "choice": str(index),
                 "reference": short_order_ref(order_id),
                 "purchased": format_purchase_date(order.get("order_purchase_timestamp")),
-                "category": (categories.get(order_id) or "Not retrieved")
-                .replace("_", " ")
-                .replace("costruction tools tools", "construction tools")
-                .replace("sports leisure", "sports & leisure")
-                .capitalize(),
+                "category": category_label(order.get("categories")),
                 "amount": format_amount(order.get("item_total"), order.get("freight_total")),
-                "progress": customer_progress_text(order),
+                "progress": customer_progress_text(order)
+                .split(";")[0]
+                .replace("Customer delivery recorded", "Delivered"),
             }
         )
     return rows

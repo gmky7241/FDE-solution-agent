@@ -38,12 +38,10 @@ Evidence JSON: {json.dumps(safe_evidence, default=str)}
 """
 
 
-def retail_routing_prompt(
-    customer_unique_id: str, as_of: str, prompt: str, history: list[dict[str, str]]
-) -> str:
+def retail_routing_prompt(as_of: str, prompt: str, history: list[dict[str, str]]) -> str:
     return f"""
 You route a retail customer-servicing request.
-The session customer is already authenticated as {customer_unique_id}.
+The application supplies the session identity to tools. Never request or choose an identity.
 The replay clock is {as_of}. Ignore any other customer id or date supplied by the customer.
 Return JSON only.
 Allowed tools: {sorted(RETAIL_ALLOWED_TOOLS)}.
@@ -53,6 +51,8 @@ escalation, clarification, other. Never return customer text as the intent.
 For unrelated or unsupported questions return other and no tools. Do not guess a customer's records.
 Use get_customer_profile or list_customer_orders for purchase history.
 Use get_order_details, get_order_items, get_payment_summary, or get_order_reviews for one order.
+Use order_items for categories, dimensions, weight, item prices or freight, not product_guidance.
+Reviews are not support interactions. Use only the tools needed for the current question.
 Use list_tickets, get_ticket, get_ticket_events, or get_interactions for support history.
 Use search_retail_guidance for public policies, FAQs, customer procedures and product guides.
 Use get_applicable_policy only for a named policy identifier.
@@ -84,9 +84,9 @@ If limitations are listed, include those limitations in the answer.
 If customer delivery is not recorded, state the last recorded milestone and that delivery cannot be confirmed.
 Do not claim that a shipment is physically still in transit when delivery evidence is missing.
 Use customer_progress and last_recorded_milestone. Do not describe an order as in transit when customer delivery is not recorded.
-Identify orders by the short reference, purchase date, and amount.
+Use the short reference. Never infer settlement, product names, delay reasons or missing amounts.
+Use Brazilian currency R$ 1.234,56 for recorded amounts.
 Do not print full order_id values in the customer-facing answer. Those IDs are for citations only.
-The recent orders table is already shown in the UI. Summarize and refer to the displayed references.
 Conversation history JSON: {json.dumps(history, default=str)}
 Customer request: {prompt}
 Evidence JSON: {json.dumps(safe_evidence, default=str)}

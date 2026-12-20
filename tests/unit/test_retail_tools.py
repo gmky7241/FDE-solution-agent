@@ -31,7 +31,10 @@ def test_order_lookup_binds_session_customer_and_as_of(monkeypatch):
     assert "CUSTOMER_UNIQUE_ID = %s" in sql
     assert "ORDER_PURCHASE_TIMESTAMP <= %s" in sql
     assert "SOURCE_ORDER_STATUS" not in sql
-    assert params[1] == "7c9413ff10fed052fb495b0ad0cec637"
+    assert params == (params[0], params[0], _session().customer_unique_id, _session().as_of)
+    assert params[0] == "a3ba21f961c9d61f7502766974371616"
+    assert retail.get_order_details(conn, _session(), "") == result
+    assert len(conn.calls) == 1
 
 
 def test_foreign_and_missing_orders_share_unavailable_response(monkeypatch):

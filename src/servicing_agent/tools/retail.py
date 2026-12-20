@@ -6,7 +6,6 @@ enforced in SQL. Unauthorized and missing orders return the same unavailable res
 
 from __future__ import annotations
 
-from decimal import Decimal
 from typing import Any
 
 from servicing_agent.models.retail import (
@@ -31,11 +30,31 @@ from servicing_agent.tools.replay import (
 UNAVAILABLE_ORDER = UnavailableRecord(record_type="order")
 UNAVAILABLE_CUSTOMER = UnavailableRecord(record_type="customer")
 
-ORDER_COLUMNS = """
-  ORDER_ID, CUSTOMER_UNIQUE_ID, CUSTOMER_CITY, CUSTOMER_STATE, CUSTOMER_ZIP_CODE_PREFIX,
-  ORDER_PURCHASE_TIMESTAMP, ORDER_APPROVED_AT, ORDER_DELIVERED_CARRIER_DATE,
-  ORDER_DELIVERED_CUSTOMER_DATE, ORDER_ESTIMATED_DELIVERY_DATE,
-  ITEM_COUNT, ITEM_TOTAL, FREIGHT_TOTAL, PAYMENT_COUNT, PAYMENT_TOTAL, PAYMENT_TYPES
+# ORDER_SUMMARY coalesces missing sums to zero. Use the scoped item rows to
+# distinguish a genuinely free item/shipment from a missing or partial total.
+ORDER_QUERY = """
+WITH scoped AS (
+    SELECT ORDER_ID, CUSTOMER_UNIQUE_ID, CUSTOMER_CITY, CUSTOMER_STATE,
+           ORDER_PURCHASE_TIMESTAMP, ORDER_APPROVED_AT, ORDER_DELIVERED_CARRIER_DATE,
+           ORDER_DELIVERED_CUSTOMER_DATE, ORDER_ESTIMATED_DELIVERY_DATE,
+           ITEM_COUNT, PAYMENT_COUNT, PAYMENT_TOTAL, PAYMENT_TYPES
+    FROM RETAIL.ORDER_SUMMARY
+    WHERE (%s IS NULL OR ORDER_ID = %s)
+      AND CUSTOMER_UNIQUE_ID = %s AND ORDER_PURCHASE_TIMESTAMP <= %s
+), items AS (
+    SELECT I.ORDER_ID, COUNT(*) AS N,
+           IFF(COUNT(I.PRICE) = COUNT(*), SUM(I.PRICE), NULL) AS PRICES,
+           IFF(COUNT(I.FREIGHT_VALUE) = COUNT(*), SUM(I.FREIGHT_VALUE), NULL) AS FREIGHT,
+           LISTAGG(DISTINCT COALESCE(I.PRODUCT_CATEGORY_NAME_ENGLISH, I.PRODUCT_CATEGORY_NAME),
+                   ', ') AS CATEGORIES
+    FROM RETAIL.ORDER_ITEM_DETAILS I
+    JOIN scoped S ON S.ORDER_ID = I.ORDER_ID AND S.CUSTOMER_UNIQUE_ID = I.CUSTOMER_UNIQUE_ID
+    GROUP BY I.ORDER_ID
+)
+SELECT S.*, I.CATEGORIES, IFF(S.ITEM_COUNT = I.N, I.PRICES, NULL) AS ITEM_TOTAL,
+       IFF(S.ITEM_COUNT = I.N, I.FREIGHT, NULL) AS FREIGHT_TOTAL
+FROM scoped S LEFT JOIN items I ON S.ORDER_ID = I.ORDER_ID
+ORDER BY S.ORDER_PURCHASE_TIMESTAMP DESC, S.ORDER_ID DESC
 """
 
 
@@ -63,8 +82,9 @@ def _visible_order_row(row: dict[str, Any], session: RetailSession) -> OrderSumm
         delivery_delay_days=delivery_delay_days(row, session.as_of),
         chronology_flags=chronology_flags(row, session.as_of),
         item_count=int(row.get("item_count") or 0),
-        item_total=row.get("item_total") or Decimal(0),
-        freight_total=row.get("freight_total") or Decimal(0),
+        item_total=row.get("item_total") if row.get("item_count") else None,
+        freight_total=row.get("freight_total") if row.get("item_count") else None,
+        categories=row.get("categories") or None,
         payment_count=row.get("payment_count"),
         payment_total=row.get("payment_total"),
         payment_types=row.get("payment_types"),
@@ -74,8 +94,8 @@ def _visible_order_row(row: dict[str, Any], session: RetailSession) -> OrderSumm
 def _owned_visible_order(conn: Any, session: RetailSession, order_id: str) -> dict[str, Any] | None:
     return fetch_one(
         conn,
-        f"""
-        SELECT {ORDER_COLUMNS}
+        """
+        SELECT ORDER_ID
         FROM RETAIL.ORDER_SUMMARY
         WHERE ORDER_ID = %s
           AND CUSTOMER_UNIQUE_ID = %s
@@ -88,8 +108,8 @@ def _owned_visible_order(conn: Any, session: RetailSession, order_id: str) -> di
 def get_customer_profile(conn: Any, session: RetailSession) -> CustomerProfile | UnavailableRecord:
     rows = fetch_all(
         conn,
-        f"""
-        SELECT {ORDER_COLUMNS}
+        """
+        SELECT CUSTOMER_CITY, CUSTOMER_STATE, CUSTOMER_ZIP_CODE_PREFIX, ORDER_PURCHASE_TIMESTAMP
         FROM RETAIL.ORDER_SUMMARY
         WHERE CUSTOMER_UNIQUE_ID = %s
           AND ORDER_PURCHASE_TIMESTAMP <= %s
@@ -116,14 +136,8 @@ def get_customer_profile(conn: Any, session: RetailSession) -> CustomerProfile |
 def list_customer_orders(conn: Any, session: RetailSession) -> list[OrderSummary]:
     rows = fetch_all(
         conn,
-        f"""
-        SELECT {ORDER_COLUMNS}
-        FROM RETAIL.ORDER_SUMMARY
-        WHERE CUSTOMER_UNIQUE_ID = %s
-          AND ORDER_PURCHASE_TIMESTAMP <= %s
-        ORDER BY ORDER_PURCHASE_TIMESTAMP DESC, ORDER_ID DESC
-        """,
-        (session.customer_unique_id, session.as_of),
+        ORDER_QUERY,
+        (None, None, session.customer_unique_id, session.as_of),
     )
     orders: list[OrderSummary] = []
     for row in rows:
@@ -136,7 +150,11 @@ def list_customer_orders(conn: Any, session: RetailSession) -> list[OrderSummary
 def get_order_details(
     conn: Any, session: RetailSession, order_id: str
 ) -> OrderSummary | UnavailableRecord:
-    row = _owned_visible_order(conn, session, order_id)
+    if not order_id:
+        return UNAVAILABLE_ORDER
+    row = fetch_one(
+        conn, ORDER_QUERY, (order_id, order_id, session.customer_unique_id, session.as_of)
+    )
     if row is None:
         return UNAVAILABLE_ORDER
     visible = _visible_order_row(row, session)

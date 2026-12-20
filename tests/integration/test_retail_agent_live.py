@@ -144,14 +144,29 @@ def test_live_operational_retail_turns_for_customers_a_to_f():
             assert outcomes.get("get_customer_profile") == "success"
             assert outcomes.get(required_tool) == "success"
             assert _model_calls(result)[0] == {"tool": "ai_complete_route", "outcome": "success"}
-            if label != "A":
-                assert {"tool": "ai_complete_answer", "outcome": "success"} in _model_calls(result)
+            assert len(_model_calls(result)) == 1  # Structured records need only live routing.
             if label == "A":
                 assert "17" in result["answer"]
+                assert len(result["order_rows"]) == 17 and len(result["displayed_orders"]) == 5
             if order_id:
                 assert order_id in result["source_ids"]
             if label == "B":
                 assert "2018-04-17" not in result["answer"]
+                assert "2018-03-27" in result["answer"] and "5 days past" in result["answer"]
+            if label == "C":
+                assert "Item 1" in result["answer"] and "freight: R$" in result["answer"]
+            if label == "D":
+                assert all(
+                    word in result["answer"]
+                    for word in ("credit card", "voucher", "R$", "do not confirm settlement")
+                )
+            if label == "E":
+                assert "/5" in result["answer"] and "Reviews for order" in result["answer"]
+            if label == "F":
+                assert (
+                    "cannot be confirmed" in result["answer"]
+                    and "in transit" not in result["answer"]
+                )
 
         replay_after = run_retail_turn(
             conn,
@@ -169,6 +184,7 @@ def test_live_operational_retail_turns_for_customers_a_to_f():
         later = get_order_details(conn, _session("B", datetime(2018, 4, 18, 0, 0, 0)), ORDERS["B"])
         assert isinstance(later, OrderSummary)
         assert later.visible_progress == "delivered"
+        assert "2018-04-17" in replay_after["answer"] and "21 days late" in replay_after["answer"]
 
         clarify_prompt = "Where is my order?"
         clarify = run_retail_turn(

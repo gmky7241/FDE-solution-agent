@@ -5,10 +5,11 @@ from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
-from servicing_agent.models.retail import OrderItem, OrderSummary
+from servicing_agent.models.retail import OrderSummary, UnavailableRecord
 from servicing_agent.ui.orders import (
     customer_facing_order,
     customer_progress_text,
+    format_amount,
     mentioned_ordinal,
     replace_full_order_ids,
     resolve_ordinal_order,
@@ -39,6 +40,7 @@ def _order(order_id: str, customer_id: str) -> OrderSummary:
         overdue_days=5,
         delivery_delay_days=None,
         item_count=1,
+        categories="housewares",
         item_total=Decimal("59.99"),
         freight_total=Decimal("16.18"),
         payment_count=1,
@@ -47,23 +49,10 @@ def _order(order_id: str, customer_id: str) -> OrderSummary:
     )
 
 
-def _item(order_id: str) -> OrderItem:
-    return OrderItem(
-        order_id=order_id,
-        order_item_id=1,
-        product_id="product",
-        seller_id="seller",
-        shipping_limit_date=datetime(2018, 3, 8, 0, 0, 0),
-        price=Decimal("59.99"),
-        freight_value=Decimal("16.18"),
-        product_category_name="utilidades_domesticas",
-        product_category_name_english="housewares",
-        product_weight_g=100,
-        product_length_cm=10,
-        product_height_cm=10,
-        product_width_cm=10,
-        product_photos_qty=1,
-    )
+def test_amounts_distinguish_missing_from_zero():
+    assert format_amount(0, 0) == "R$ 0,00"
+    assert format_amount("1234.56", "1.01") == "R$ 1.235,57"
+    assert format_amount(None, 0) == format_amount(10, None) == "Not recorded"
 
 
 def test_order_reference_helpers():
@@ -104,49 +93,27 @@ def _run_app(order_counts: dict[str, int] | None = None):
     def fake_orders(_conn, session):
         return orders[session.customer_unique_id]
 
-    def fake_turn(
-        _conn, session, prompt, history=None, displayed_order_ids=None, order_limit=5, context=None
-    ):
-        answer = f"Checked {session.customer_unique_id[-4:]} for: {prompt}"
-        if "ffffffffffffffffffffffffffffffff" in prompt:
-            answer = "I could not find that order for the selected customer."
+    def profile(_conn, session):
         return {
-            "answer": answer,
-            "action": "escalate"
-            if prompt == "human"
-            else "clarify"
-            if "could not find" in answer
-            else "answer",
-            "context": {"scope": (session.customer_unique_id, session.as_of.isoformat())},
-            "reason": "human_requested" if prompt == "human" else None,
-            "trace": [],
-            "latency_ms": 12,
-            "source_ids": displayed_order_ids or [],
-            "receipt": None,
-            "diagnostics": {
-                "action": "answer",
-                "latency_ms": 12,
-                "routing_ms": 3,
-                "sql_ms": 4,
-                "search_ms": 0,
-                "answer_ms": 5,
-                "model_calls": 2,
-                "tool_outcomes": [{"tool": "get_customer_profile", "outcome": "success"}],
-                "evidence_ids": displayed_order_ids or [],
-            },
-            "displayed_orders": [],
+            "customer_unique_id": session.customer_unique_id,
+            "visible_order_count": counts[session.customer_unique_id],
         }
 
+    def detail(_conn, session, order_id):
+        return next(
+            (o for o in orders[session.customer_unique_id] if o.order_id == order_id),
+            UnavailableRecord(record_type="order"),
+        )
+
+    module = "servicing_agent.agent.retail_orchestrator."
     patches = [
         patch("servicing_agent.ui.runtime.open_retail_connection", return_value=object()),
-        patch("servicing_agent.ui.runtime.list_customer_orders", side_effect=fake_orders),
+        patch(module + "list_customer_orders", side_effect=fake_orders),
+        patch(module + "get_customer_profile", side_effect=profile),
+        patch(module + "get_order_details", side_effect=detail),
         patch(
-            "servicing_agent.ui.runtime.get_order_items",
-            side_effect=lambda _conn, _session, order_id: [_item(order_id)],
-        ),
-        patch(
-            "servicing_agent.agent.retail_orchestrator.run_retail_turn",
-            side_effect=fake_turn,
+            module + "complete_json",
+            return_value={"intent": "order_status", "tools": ["get_order_details"]},
         ),
     ]
     return patches
@@ -154,9 +121,13 @@ def _run_app(order_counts: dict[str, int] | None = None):
 
 def test_retail_app_switches_customer_and_clears_chat():
     patches = _run_app()
-    with patches[0], patches[1], patches[2], patches[3]:
+    with patches[0] as connection, patches[1], patches[2], patches[3], patches[4]:
         at = AppTest.from_file(str(APP_PATH), default_timeout=10).run()
         assert not at.exception
+        connection.assert_not_called()
+        assert not at.dataframe and not at.chat_message
+        assert len(at.selectbox) == 2 and len(at.selectbox[0].options) == 6
+        assert at.expander(key="demo_controls").label == "Demo Controls"
         assert at.selectbox(key="customer_selector").value == "A"
         at.chat_input[0].set_value("What orders have I placed?").run()
         assert not at.exception
@@ -172,7 +143,7 @@ def test_retail_app_switches_customer_and_clears_chat():
 
 def test_retail_app_replay_switch_and_order_selection():
     patches = _run_app()
-    with patches[0], patches[1], patches[2], patches[3]:
+    with patches[0], patches[1], patches[2], patches[3], patches[4]:
         at = AppTest.from_file(str(APP_PATH), default_timeout=10).run()
         at.selectbox(key="customer_selector").select("B").run()
         at.chat_input[0].set_value("Where is my order?").run()
@@ -180,10 +151,8 @@ def test_retail_app_replay_switch_and_order_selection():
         at.selectbox(key="replay_selector").select("2018-04-18 00:00:00").run()
         markdown = " ".join(str(item.value) for item in at.text)
         assert "Where is my order?" not in markdown
-        at.selectbox(key="order_selector").select(
-            at.selectbox(key="order_selector").options[1]
-        ).run()
-        at.button(key="ask_selected_order").click().run()
+        assert not at.session_state["context"] and not at.session_state["messages"]
+        at.button(key="suggest_track").click().run()
         assert not at.exception
         markdown = " ".join(str(item.value) for item in at.text)
         assert "371616" in markdown
@@ -192,24 +161,31 @@ def test_retail_app_replay_switch_and_order_selection():
 
 def test_retail_app_pages_orders_and_keeps_multi_turn_history():
     patches = _run_app({CUSTOMER_A: 7, CUSTOMER_B: 1})
-    with patches[0], patches[1], patches[2], patches[3]:
+    with patches[0], patches[1] as orders, patches[2], patches[3], patches[4]:
         at = AppTest.from_file(str(APP_PATH), default_timeout=10).run()
         assert not at.exception
-        assert len(at.dataframe[0].value) == 5
+        at.button(key="suggest_orders").click().run()
+        assert len(at.session_state["context"]["displayed_order_ids"]) == 5
+        assert "R$ 76,17" in at.button(key="order_1_1").label
         at.button(key="show_more_orders").click().run()
         assert not at.exception
-        assert len(at.dataframe[0].value) == 7
-        at.chat_input[0].set_value("What orders have I placed?").run()
+        orders.assert_called_once()
+        assert len(at.session_state["context"]["displayed_order_ids"]) == 7
+        at.button(key="order_1_7").click().run()
+        assert at.session_state["context"]["order_id"].endswith("000006")
         at.chat_input[0].set_value("Where is the second one?").run()
         assert not at.exception
         markdown = " ".join(str(item.value) for item in at.text)
-        assert "What orders have I placed?" in markdown
+        assert "Show my recent orders" in markdown
         assert "Where is the second one?" in markdown
+        assert at.session_state["context"]["order_id"].endswith("000001")
+        at.button(key="new_chat").click().run()
+        assert not at.exception and not at.chat_message and not at.session_state["context"]
 
 
 def test_retail_app_reports_unavailable_order_and_isolates_customers():
     patches = _run_app({CUSTOMER_A: 1, CUSTOMER_B: 1})
-    with patches[0], patches[1], patches[2], patches[3]:
+    with patches[0], patches[1], patches[2], patches[3], patches[4]:
         at = AppTest.from_file(str(APP_PATH), default_timeout=10).run()
         at.chat_input[0].set_value("Where is order ffffffffffffffffffffffffffffffff?").run()
         assert not at.exception
@@ -229,6 +205,7 @@ def test_confirmation_decline_retry_and_scoped_reset(monkeypatch):
         patches[1],
         patches[2],
         patches[3],
+        patches[4],
         patch("servicing_agent.tools.escalation_retail.confirm") as submit,
     ):
         at = AppTest.from_file(str(APP_PATH), default_timeout=10).run()
