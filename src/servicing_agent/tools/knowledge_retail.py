@@ -8,7 +8,7 @@ from typing import Any
 
 from servicing_agent.config import RETAIL_SEARCH_SERVICE_NAME
 from servicing_agent.models.retail import RetailSession, UnavailableRecord
-from servicing_agent.models.support import KnowledgeDocument
+from servicing_agent.models.support import KnowledgeCitation, KnowledgeDocument
 from servicing_agent.services.snowflake import fetch_all, fetch_one, fetch_value
 
 UNAVAILABLE_POLICY = UnavailableRecord(record_type="policy")
@@ -37,6 +37,31 @@ def policy_effective_on(document: dict[str, Any], as_of: datetime) -> bool:
     if start_date is None or start_date > as_of.date():
         return False
     return end_date is None or end_date >= as_of.date()
+
+
+def customer_citation(document: KnowledgeDocument) -> KnowledgeCitation:
+    return KnowledgeCitation(
+        source_id=document.source_id,
+        doc_type=document.doc_type,
+        policy_id=document.policy_id,
+        title=document.title,
+        version=document.version,
+        effective_from=document.effective_from,
+        effective_to=document.effective_to,
+        product_category=document.product_category,
+        product_id=document.product_id,
+        data_origin=document.data_origin,
+    )
+
+
+def _public_search_row(item: dict[str, Any]) -> dict[str, Any]:
+    return {str(key).lower(): value for key, value in item.items()}
+
+
+def _matches_product_category(row: dict[str, Any], product_category: str | None) -> bool:
+    if not product_category:
+        return True
+    return row.get("product_category") == product_category
 
 
 def get_applicable_policy(
@@ -101,8 +126,12 @@ def search_retail_guidance(
     results = json.loads(raw) if isinstance(raw, str) else raw
     documents: list[KnowledgeDocument] = []
     for item in results:
-        row = {str(key).lower(): value for key, value in item.items()}
+        row = _public_search_row(item)
         if row.get("visibility") != "PUBLIC":
+            continue
+        if row.get("data_origin") != "SYNTHETIC":
+            continue
+        if not _matches_product_category(row, product_category):
             continue
         if not policy_effective_on(row, session.as_of):
             continue

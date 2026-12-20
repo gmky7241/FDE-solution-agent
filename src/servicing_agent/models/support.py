@@ -61,6 +61,19 @@ class KnowledgeDocument(BaseModel):
     data_origin: str = "SYNTHETIC"
 
 
+class KnowledgeCitation(BaseModel):
+    source_id: str
+    doc_type: Literal["POLICY", "PRODUCT_GUIDE"]
+    policy_id: str | None = None
+    title: str
+    version: str
+    effective_from: date
+    effective_to: date | None = None
+    product_category: str | None = None
+    product_id: str | None = None
+    data_origin: str
+
+
 class TicketFixture(BaseModel):
     ticket_id: str
     customer_unique_id: str

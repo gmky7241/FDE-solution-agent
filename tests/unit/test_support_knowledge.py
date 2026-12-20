@@ -1,3 +1,4 @@
+import json
 from datetime import datetime
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from servicing_agent.models.support import (
     TicketFixture,
 )
 from servicing_agent.tools.knowledge_retail import (
+    customer_citation,
     get_applicable_policy,
     policy_effective_on,
     search_retail_guidance,
@@ -21,10 +23,13 @@ from servicing_agent.tools.support import (
     list_tickets,
 )
 from support_knowledge import (
+    load_expected_outcomes,
     load_knowledge_documents,
     load_support_fixtures,
     parse_knowledge_markdown,
     pending_business_content,
+    validate_expected_outcomes,
+    validate_journey_completeness,
     validate_knowledge_documents,
     validate_support_fixtures,
 )
@@ -151,6 +156,10 @@ def test_support_tools_bind_session_customer_and_hide_missing_tickets(monkeypatc
     assert "CUSTOMER_UNIQUE_ID = %s" in sql
     assert "OPENED_AT <= %s" in sql
     assert CUSTOMER in params
+    foreign_calls = [call for call in calls if "T.TICKET_ID = %s" in call[0]]
+    assert foreign_calls
+    assert all(CUSTOMER in call[1] for call in foreign_calls)
+    assert all("missing-ticket" in call[1] for call in foreign_calls)
     joined = "\n".join(call[0] for call in calls)
     assert "SUPPORT.CASE_NOTES" not in joined
     assert "SUPPORT.TRANSCRIPTS" not in joined
@@ -292,3 +301,165 @@ def test_search_skips_private_and_expired_documents(monkeypatch):
     monkeypatch.setattr("servicing_agent.tools.knowledge_retail.fetch_value", fake_fetch_value)
     results = search_retail_guidance(object(), SESSION, "delivery")
     assert [document.source_id for document in results] == ["PUB1"]
+    citation = customer_citation(results[0])
+    assert citation.source_id == "PUB1"
+    assert citation.version == "v2"
+    assert citation.data_origin == "SYNTHETIC"
+    assert citation.title == "Delivery"
+    assert not hasattr(citation, "chunk_text")
+
+
+def test_search_excludes_future_policies_and_mismatched_categories(monkeypatch):
+    payload = [
+        {
+            "SOURCE_ID": "FUTURE1",
+            "DOC_TYPE": "POLICY",
+            "POLICY_ID": "POL_DELIVERY",
+            "TITLE": "Delivery",
+            "VERSION": "v3",
+            "EFFECTIVE_FROM": "2018-05-01",
+            "EFFECTIVE_TO": None,
+            "VISIBILITY": "PUBLIC",
+            "PRODUCT_CATEGORY": "furniture_decor",
+            "PRODUCT_ID": None,
+            "CHUNK_TEXT": "Future candidate rule.",
+            "DATA_ORIGIN": "SYNTHETIC",
+        },
+        {
+            "SOURCE_ID": "CAT1",
+            "DOC_TYPE": "PRODUCT_GUIDE",
+            "POLICY_ID": None,
+            "TITLE": "Garden tools",
+            "VERSION": "v1",
+            "EFFECTIVE_FROM": "2017-01-01",
+            "EFFECTIVE_TO": None,
+            "VISIBILITY": "PUBLIC",
+            "PRODUCT_CATEGORY": "garden_tools",
+            "PRODUCT_ID": None,
+            "CHUNK_TEXT": "Candidate garden-tools guide.",
+            "DATA_ORIGIN": "SYNTHETIC",
+        },
+        {
+            "SOURCE_ID": "CAT2",
+            "DOC_TYPE": "PRODUCT_GUIDE",
+            "POLICY_ID": None,
+            "TITLE": "Furniture",
+            "VERSION": "v1",
+            "EFFECTIVE_FROM": "2017-01-01",
+            "EFFECTIVE_TO": None,
+            "VISIBILITY": "PUBLIC",
+            "PRODUCT_CATEGORY": "furniture_decor",
+            "PRODUCT_ID": None,
+            "CHUNK_TEXT": "Candidate furniture guide.",
+            "DATA_ORIGIN": "SYNTHETIC",
+        },
+        {
+            "SOURCE_ID": "ORIGIN1",
+            "DOC_TYPE": "POLICY",
+            "POLICY_ID": "POL_DELIVERY",
+            "TITLE": "Delivery",
+            "VERSION": "v2",
+            "EFFECTIVE_FROM": "2018-03-02",
+            "EFFECTIVE_TO": None,
+            "VISIBILITY": "PUBLIC",
+            "PRODUCT_CATEGORY": "furniture_decor",
+            "PRODUCT_ID": None,
+            "CHUNK_TEXT": "Unlabeled origin.",
+            "DATA_ORIGIN": "OLIST",
+        },
+    ]
+
+    def fake_fetch_value(_conn, sql, params=None):
+        assert params is not None
+        request = json.loads(str(params[1]))
+        assert request["filter"] == {"@eq": {"PRODUCT_CATEGORY": "furniture_decor"}}
+        return payload
+
+    monkeypatch.setattr("servicing_agent.tools.knowledge_retail.fetch_value", fake_fetch_value)
+    results = search_retail_guidance(
+        object(), SESSION, "delivery", product_category="furniture_decor"
+    )
+    assert [document.source_id for document in results] == ["CAT2"]
+    citation = customer_citation(results[0])
+    assert citation.product_category == "furniture_decor"
+    assert citation.effective_from.isoformat() == "2017-01-01"
+
+
+def test_one_customer_journey_does_not_require_all_demo_customers():
+    fixtures = SupportFixtureSet(
+        tickets=[
+            TicketFixture(
+                ticket_id="T1",
+                customer_unique_id="cust-a",
+                order_id="order-a",
+                category="delivery",
+                subject="pending candidate subject",
+                opened_at=datetime(2018, 4, 1, 9, 0, 0),
+            )
+        ],
+        ticket_events=[
+            TicketEventFixture(
+                event_id="E1",
+                ticket_id="T1",
+                customer_unique_id="cust-a",
+                occurred_at=datetime(2018, 4, 1, 9, 5, 0),
+                status="OPEN",
+                event_type="opened",
+                customer_summary="pending candidate event",
+            )
+        ],
+    )
+    assert validate_support_fixtures(fixtures) == []
+    assert validate_journey_completeness(fixtures) == []
+    incomplete = SupportFixtureSet(tickets=fixtures.tickets)
+    assert "ticket T1 needs at least one event" in validate_journey_completeness(incomplete)
+
+
+def test_scenario_files_do_not_complete_evaluation_expectations(tmp_path, monkeypatch):
+    outcome_dir = tmp_path / "expected_outcomes"
+    scenario_dir = tmp_path / "scenarios"
+    outcome_dir.mkdir()
+    scenario_dir.mkdir()
+    (outcome_dir / "outcome_template.yaml").write_text(
+        "scenario_id:\nvisible_facts:\nforbidden_disclosures:\n"
+        "clarification_required:\nescalation_required:\nexpected_sources:\n",
+        encoding="utf-8",
+    )
+    (scenario_dir / "journey_one.yaml").write_text(
+        "scenario_id: journey-one\ncustomer_question: pending\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("support_knowledge.OUTCOME_DIR", outcome_dir)
+    monkeypatch.setattr("support_knowledge.EVALS_DIR", tmp_path)
+    assert load_expected_outcomes() == []
+    pending = pending_business_content()
+    assert pending["evaluation_expectations_pending"] is True
+
+
+def test_expected_outcome_requires_completed_fields(tmp_path, monkeypatch):
+    outcome_dir = tmp_path / "expected_outcomes"
+    outcome_dir.mkdir()
+    (outcome_dir / "journey_one.yaml").write_text(
+        "scenario_id: journey-one\n"
+        "visible_facts:\n"
+        "  - pending candidate fact\n"
+        "forbidden_disclosures:\n"
+        "  - pending candidate disclosure\n"
+        "clarification_required: false\n"
+        "escalation_required: true\n"
+        "expected_sources:\n"
+        "  - pending candidate source\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("support_knowledge.OUTCOME_DIR", outcome_dir)
+    outcomes = load_expected_outcomes(outcome_dir)
+    assert validate_expected_outcomes(outcomes) == []
+    (outcome_dir / "incomplete.yaml").write_text(
+        "scenario_id: incomplete\nvisible_facts:\nforbidden_disclosures:\n"
+        "clarification_required: false\nescalation_required: false\nexpected_sources:\n",
+        encoding="utf-8",
+    )
+    incomplete = load_expected_outcomes(outcome_dir)
+    failures = validate_expected_outcomes(incomplete)
+    assert "incomplete is missing visible_facts" in failures
+    assert "incomplete is missing expected_sources" in failures

@@ -48,7 +48,8 @@ They do not read SUPPORT base tables, internal views, evaluation files, or telec
 - Transcripts and notes after `as_of` are hidden.
 - Customer tools return only `VISIBILITY = 'CUSTOMER'`.
 - Policy versions are selected by `EFFECTIVE_FROM` / `EFFECTIVE_TO` against the session `as_of`.
-- Cortex Search filters are not authorization. Results are post-filtered to public, currently effective documents.
+- Cortex Search filters are not authorization. Results are post-filtered to public, currently effective documents, matching product category, and `DATA_ORIGIN = SYNTHETIC`.
+- Customer-visible citations use `source_id`, title, version, effective dates, and provenance. They do not include evaluation answers.
 
 Internal notes remain on SUPPORT base tables for a later conflict-check grant. They are not granted to `SERVICING_APP_ROLE` in this milestone.
 
@@ -96,6 +97,10 @@ uv run python scripts/load_support_knowledge.py \
 
 The loader refuses pending content, checks ticket order ownership against `RETAIL.ORDER_SUMMARY`, and writes only public knowledge rows into the search corpus.
 
+Default loads are incremental and transactional. Incoming ticket IDs and knowledge `source_id` values are replaced in place. Other previously loaded journeys stay in Snowflake. Full table replacement requires both `--replace-all` and `--confirm-replace`. A failed load rolls back to the previous rows.
+
+One complete customer journey is enough. The loader does not require all six demo customers. Each loaded ticket needs at least one event.
+
 Create `sql/12_retail_search_service.sql` only after approved public documents are loaded. Do not index tickets, transcripts, notes, internal policies, raw operational data, or evaluation answers.
 
 ## Live isolation check
@@ -104,7 +109,40 @@ Create `sql/12_retail_search_service.sql` only after approved public documents a
 REQUIRE_SUPPORT_APP=1 uv run pytest tests/integration/test_support_retrieval.py
 ```
 
-Until candidate content is loaded, the live check expects empty ticket lists, unavailable missing tickets, no applicable pending policy, and denied access to raw, private, and corpus tables.
+Until candidate content is loaded, the live check expects unavailable missing tickets, no applicable pending policy, and denied access to raw, private, and corpus tables. After a Customer B ticket is loaded, Customer A must receive the same unavailable result for that ticket, its events, transcripts, and case notes.
+
+Evaluation readiness reads only `evals/expected_outcomes/`. Scenario input files do not count as completed expected outcomes.
+
+## First journey: minimum files and required fields
+
+Load can proceed with one authored journey. Leave unused policy and product files blank.
+
+Required for the first load:
+
+| File | Required fields |
+|---|---|
+| `data/synthetic/tickets.json` | `ticket_id`, `customer_unique_id`, `order_id`, `category`, `subject`, `opened_at` |
+| `data/synthetic/ticket_events.json` | `event_id`, `ticket_id`, `customer_unique_id`, `occurred_at`, `status`, `event_type`, `customer_summary` |
+| `data/synthetic/transcripts.json` | `[]`, or `interaction_id`, `ticket_id`, `customer_unique_id`, `interaction_ts`, `transcript_text`, `visibility` |
+| `data/synthetic/case_notes.json` | `[]`, or `note_id`, `ticket_id`, `customer_unique_id`, `note_ts`, `note_text`, `visibility` |
+| At least one completed file under `knowledge/policies/` or `knowledge/products/category_guides.md` | `source_id`, `doc_type`, `title`, `version`, `effective_from`, `visibility: PUBLIC`, `data_origin: SYNTHETIC`, and a non-empty body |
+
+Additional knowledge rules:
+
+- Policy documents also need `policy_id`.
+- Product guides need `product_category` or `product_id`.
+- `effective_to` is optional.
+- `customer_unique_id` and `order_id` must match a verified Olist order owner.
+- `visibility` is `CUSTOMER` or `INTERNAL`.
+- Optional `data_origin` defaults to `SYNTHETIC`.
+
+Not required for the first load:
+
+- The other five customer journeys
+- Blank policy files that the journey does not use
+- `evals/scenarios/` or `evals/expected_outcomes/`
+
+Evaluation files can be authored in parallel. A completed outcome file needs `scenario_id`, `visible_facts`, `forbidden_disclosures`, `clarification_required`, `escalation_required`, and `expected_sources`. Keep those answers out of application code and public Search.
 
 ## Candidate templates
 

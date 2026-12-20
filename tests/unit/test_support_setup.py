@@ -76,3 +76,7 @@ def test_setup_scripts_refuse_runtime_roles_and_search_creation():
     assert "still pending" in load
     assert "RETAIL.ORDER_SUMMARY" in load
     assert "SEARCH.RETAIL_PUBLIC_CORPUS" in load
+    assert "--replace-all" in load
+    assert "--confirm-replace" in load
+    assert "autocommit=False" in load
+    assert "conn.rollback()" in load

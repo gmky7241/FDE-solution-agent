@@ -8,7 +8,8 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from pydantic import TypeAdapter, ValidationError
+import yaml
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from servicing_agent.models.support import (
     CaseNoteFixture,
@@ -47,6 +48,16 @@ KNOWLEDGE_CONTENT_KEYS = (
     "product_id",
 )
 ALLOWED_VISIBILITY = {"CUSTOMER", "INTERNAL"}
+OUTCOME_DIR = EVALS_DIR / "expected_outcomes"
+
+
+class ExpectedOutcome(BaseModel):
+    scenario_id: str | None = None
+    visible_facts: list[str] | str | None = None
+    forbidden_disclosures: list[str] | str | None = None
+    clarification_required: bool | None = None
+    escalation_required: bool | None = None
+    expected_sources: list[str] | str | None = None
 
 
 def _read_json(path: Path) -> Any:
@@ -201,16 +212,91 @@ def validate_knowledge_documents(documents: list[KnowledgeDocument]) -> list[str
     return failures
 
 
+def _is_template(path: Path) -> bool:
+    return path.name.endswith("_template.yaml") or path.name.endswith("_template.json")
+
+
+def _nonempty(value: object) -> bool:
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, list):
+        return any(_nonempty(item) for item in value)
+    return True
+
+
+def load_expected_outcomes(directory: Path = OUTCOME_DIR) -> list[ExpectedOutcome]:
+    outcomes: list[ExpectedOutcome] = []
+    if not directory.exists():
+        return outcomes
+    for path in sorted(directory.glob("*.yaml")) + sorted(directory.glob("*.json")):
+        if _is_template(path):
+            continue
+        payload = (
+            yaml.safe_load(path.read_text(encoding="utf-8"))
+            if path.suffix == ".yaml"
+            else json.loads(path.read_text(encoding="utf-8"))
+        )
+        if not isinstance(payload, dict):
+            raise TypeError(f"{path} must contain one expected-outcome object")
+        outcomes.append(ExpectedOutcome.model_validate(payload))
+    return outcomes
+
+
+def outcome_is_complete(outcome: ExpectedOutcome) -> bool:
+    return (
+        _nonempty(outcome.scenario_id)
+        and _nonempty(outcome.visible_facts)
+        and _nonempty(outcome.expected_sources)
+        and outcome.clarification_required is not None
+        and outcome.escalation_required is not None
+        and outcome.forbidden_disclosures is not None
+    )
+
+
+def validate_expected_outcomes(outcomes: list[ExpectedOutcome]) -> list[str]:
+    failures: list[str] = []
+    scenario_ids = [outcome.scenario_id for outcome in outcomes if outcome.scenario_id]
+    failures.extend(_duplicate_ids(scenario_ids, "scenario_id"))
+    for outcome in outcomes:
+        label = outcome.scenario_id or "expected outcome"
+        if not _nonempty(outcome.scenario_id):
+            failures.append("expected outcome is missing scenario_id")
+        if not _nonempty(outcome.visible_facts):
+            failures.append(f"{label} is missing visible_facts")
+        if outcome.forbidden_disclosures is None:
+            failures.append(f"{label} is missing forbidden_disclosures")
+        if outcome.clarification_required is None:
+            failures.append(f"{label} is missing clarification_required")
+        if outcome.escalation_required is None:
+            failures.append(f"{label} is missing escalation_required")
+        if not _nonempty(outcome.expected_sources):
+            failures.append(f"{label} is missing expected_sources")
+    return failures
+
+
+def validate_journey_completeness(fixtures: SupportFixtureSet) -> list[str]:
+    failures: list[str] = []
+    if not fixtures.tickets:
+        failures.append("at least one ticket is required")
+        return failures
+    events_by_ticket = {event.ticket_id for event in fixtures.ticket_events}
+    for ticket in fixtures.tickets:
+        if ticket.ticket_id not in events_by_ticket:
+            failures.append(f"ticket {ticket.ticket_id} needs at least one event")
+    return failures
+
+
 def pending_business_content() -> dict[str, bool]:
     fixtures = load_support_fixtures()
     documents = load_knowledge_documents()
+    outcomes = load_expected_outcomes()
     return {
         "support_fixtures_pending": not fixtures.tickets,
         "knowledge_documents_pending": not documents,
         "evaluation_expectations_pending": not any(
-            path
-            for path in list(EVALS_DIR.rglob("*.yaml")) + list(EVALS_DIR.rglob("*.json"))
-            if not path.name.endswith("_template.yaml")
+            outcome_is_complete(outcome) for outcome in outcomes
         ),
     }
 
