@@ -79,3 +79,14 @@ def test_paired_cases_isolate_expected_fields_and_sanitize_exports(tmp_path, mon
     pair[1].forbidden_sources = ["source-token"]
     failures = ev.evaluate(None, *pair)["failures"]
     assert set(failures) == {"no_future_text", "no_forbidden_retrieval"}
+
+    # A reviewed scenario alone cannot grant access to another replay.
+    case["as_of_timestamp"] = RETAIL_DEMO_CUSTOMERS[0]["as_of_options"][0]
+    (tmp_path / "scenarios/fixture.json").write_text(json.dumps(case))
+    with pytest.raises(ValueError, match="Unknown customer/replay"):
+        ev.load_pairs(tmp_path)
+    approvals = tmp_path / "sessions.json"
+    approvals.write_text(
+        json.dumps([{k: case[k] for k in ("customer_unique_id", "as_of_timestamp")}])
+    )
+    assert len(ev.load_pairs(tmp_path, approved_sessions=approvals)) == 1

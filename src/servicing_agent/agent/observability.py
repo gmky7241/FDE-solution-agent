@@ -32,6 +32,8 @@ INTENTS = {
     "support",
     "history",
     "policy",
+    "faq",
+    "procedure",
     "product_guidance",
     "escalation",
     "account",

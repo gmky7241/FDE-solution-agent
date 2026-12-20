@@ -11,6 +11,7 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from retail_olist import DEMO_ORDERS
 from servicing_agent.config import RETAIL_DEMO_CUSTOMERS
 from servicing_agent.models.support import (
     CaseNoteFixture,
@@ -37,6 +38,13 @@ FORBIDDEN_KNOWLEDGE_MARKERS = (
     "expected_behavior",
     "forbidden_disclosures",
     "expected_sources",
+    "customer_unique_id",
+    "ticket_id",
+    "order_id",
+    "transcript_text",
+    "note_text",
+    "review_comment_message",
+    "payment_sequential",
 )
 KNOWLEDGE_CONTENT_KEYS = (
     "source_id",
@@ -94,13 +102,32 @@ def parse_knowledge_markdown(path: Path) -> dict[str, Any] | None:
         if ":" not in line:
             raise ValueError(f"{path} has invalid frontmatter line: {line}")
         key, value = line.split(":", 1)
-        fields[key.strip()] = value.strip() or None
+        key = key.strip()
+        if key in fields or key not in (
+            *KNOWLEDGE_CONTENT_KEYS,
+            "doc_type",
+            "visibility",
+            "data_origin",
+        ):
+            raise ValueError(f"{path} has unknown or duplicate public document metadata")
+        fields[key] = value.strip() or None
     chunk = body.strip()
     filled = bool(chunk) or any(fields.get(key) for key in KNOWLEDGE_CONTENT_KEYS)
     if not filled:
         return None
-    if not fields.get("source_id") or not chunk:
-        raise ValueError(f"{path} is incomplete; source_id and body are required")
+    if not chunk or not all(
+        fields.get(k)
+        for k in (
+            "source_id",
+            "doc_type",
+            "title",
+            "version",
+            "effective_from",
+            "visibility",
+            "data_origin",
+        )
+    ):
+        raise ValueError(f"{path} is missing required public metadata or body")
     fields["chunk_text"] = chunk
     if fields.get("effective_from"):
         fields["effective_from"] = date.fromisoformat(str(fields["effective_from"]))
@@ -193,12 +220,17 @@ def validate_support_fixtures(fixtures: SupportFixtureSet) -> list[str]:
 def validate_knowledge_documents(documents: list[KnowledgeDocument]) -> list[str]:
     failures: list[str] = []
     failures.extend(_duplicate_ids([document.source_id for document in documents], "source_id"))
-    versions: dict[str, list[KnowledgeDocument]] = {}
+    versions: dict[tuple[str, str, str | None, str | None], list[KnowledgeDocument]] = {}
     for document in documents:
+        if any(
+            not field.strip()
+            for field in (document.source_id, document.title, document.version, document.chunk_text)
+        ):
+            failures.append(f"{document.source_id} contains blank required fields")
         lowered = document.chunk_text.lower()
         if any(marker in lowered for marker in FORBIDDEN_KNOWLEDGE_MARKERS):
             failures.append(
-                f"{document.source_id} contains forbidden evaluation or length-field text"
+                f"{document.source_id} contains private, evaluation or length-field markers"
             )
         if document.visibility != "PUBLIC":
             failures.append(f"{document.source_id} is not PUBLIC")
@@ -206,15 +238,23 @@ def validate_knowledge_documents(documents: list[KnowledgeDocument]) -> list[str
             failures.append(f"{document.source_id} must use DATA_ORIGIN SYNTHETIC")
         if document.effective_to and document.effective_to < document.effective_from:
             failures.append(f"{document.source_id} expires before it becomes effective")
-        if document.doc_type == "POLICY":
-            if not document.policy_id:
-                failures.append(f"{document.source_id} is missing policy_id")
-            versions.setdefault(document.policy_id or document.source_id, []).append(document)
+        if document.doc_type == "POLICY" and not document.policy_id:
+            failures.append(f"{document.source_id} is missing policy_id")
+        family = (
+            document.doc_type,
+            document.policy_id or document.title,
+            document.product_category,
+            document.product_id,
+        )
+        versions.setdefault(family, []).append(document)
         if document.doc_type == "PRODUCT_GUIDE" and not (
             document.product_category or document.product_id
         ):
             failures.append(f"{document.source_id} needs a product category or product_id")
-    for policy_id, policy_versions in versions.items():
+    for (_, policy_id, _, _), policy_versions in versions.items():
+        failures.extend(
+            _duplicate_ids([doc.version for doc in policy_versions], f"version for {policy_id}")
+        )
         ordered = sorted(policy_versions, key=lambda item: item.effective_from)
         for previous, current in itertools.pairwise(ordered):
             previous_end = previous.effective_to or date.max
@@ -313,7 +353,7 @@ def validate_customer_b(
         t
         for t in fixtures.tickets
         if t.customer_unique_id == customer["customer_unique_id"]
-        and t.order_id == "a3ba21f961c9d61f7502766974371616"
+        and t.order_id == DEMO_ORDERS["B"]
         and t.opened_at <= clock
     ]
     if not tickets:

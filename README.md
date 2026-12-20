@@ -44,7 +44,7 @@ The Streamlit page now uses the retail session customer, replay clock, and `run_
 | E | 2017-12-17 00:00:00 |
 | F | 2018-01-01 00:00:00 |
 
-The operational path uses live Snowflake and Cortex AI. Missing support history or policy text is reported, not synthesized. Handoff persistence is off by default. The release gate is the approved Customer B journey, not the operational smoke test.
+The operational path uses live Snowflake and Cortex AI. Missing support history or policy text is reported, not synthesized. Handoff persistence is off by default. The release gate is the approved Customer B journey, not the operational smoke test. The six presets are UI conveniences, not a runtime authorization list. See [publishing shared knowledge](docs/retail_support_knowledge.md#publishing-shared-knowledge-independently) for the public-only ingestion path.
 
 ## Architecture
 
@@ -130,6 +130,16 @@ REQUIRE_RETAIL_APP=1 REQUIRE_SUPPORT_APP=1 uv run pytest -q -rs tests/integratio
 REQUIRE_RETAIL_AGENT=1 uv run pytest -q tests/integration/test_retail_agent_live.py
 ```
 
+### Non-preset generalization checks
+
+The developer-only integration fixture uses `servicing_app` to select three non-preset customers from `RETAIL.ORDER_SUMMARY` (two multi-order and one single-order, without support history). Replay timestamps come from their purchases. The sample is bounded, read-only, not a chat tool, and not exposed through Streamlit. It is a coverage check, not a representative accuracy estimate.
+
+```bash
+REQUIRE_RETAIL_GENERALIZATION=1 REQUIRE_RETAIL_AGENT=1 uv run pytest -q -rs tests/integration/test_retail_generalization.py
+```
+
+Omit `REQUIRE_RETAIL_AGENT` to skip inference. The positive shared-policy test uses the same effective, unscoped document for two customers. It skips when none exists; add `REQUIRE_PUBLIC_SEARCH=1` after activation to make missing content a failure. Existing live services may consume credits.
+
 ### Customer B release check
 
 1. Complete the [candidate fields](docs/retail_support_knowledge.md#first-journey-minimum-files-and-required-fields). `uv run python scripts/validate_support_knowledge.py --require-b` must pass. Empty templates do not qualify.
@@ -139,6 +149,8 @@ REQUIRE_RETAIL_AGENT=1 uv run pytest -q tests/integration/test_retail_agent_live
 5. Do not freeze on skips. Record the verified revision with `git rev-parse HEAD` only after checking the committed worktree and repeating the gates.
 
 ### Evaluation
+
+By default the driver permits only preset customer/clock pairs. For additional authorized cases, pass `--approved-sessions /absolute/path/to/sessions.json` to the evaluation script. Supply a separately reviewed JSON array of objects containing `customer_unique_id` (32 lowercase hex characters) and `as_of_timestamp` (timezone-free ISO timestamp). Keep this file outside Git and separate from scenarios. It is developer input, not login or proof of account ownership. An evaluation case cannot grant itself access.
 
 Copy the two templates under `evals/` to non-template YAML or JSON files, one paired `scenario_id` per case. Use a non-sensitive `category` code, configured `customer_unique_id` / `as_of_timestamp`, `customer_question`, optional `follow_ups`, and explicit `reviewed` boolean. Context fields are authoring notes only. Expected outcomes require final `visible_facts` (literal phrases), `expected_tools` (exact executed retrieval names), `expected_sources` (exact IDs or `[]`), `clarification_required`, `escalation_required` and `forbidden_disclosures`. Set `forbidden_sources` and `future_disclosures` for negative checks across all turns. Never place expected answers in runtime tables.
 

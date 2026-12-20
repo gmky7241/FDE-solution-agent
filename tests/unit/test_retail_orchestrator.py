@@ -7,6 +7,7 @@ from servicing_agent.agent.retail_orchestrator import run_retail_turn
 from servicing_agent.models.retail import (
     CustomerProfile,
     OrderSummary,
+    PaymentSummary,
     RetailSession,
     UnavailableRecord,
 )
@@ -137,11 +138,11 @@ def _patch_runtime(monkeypatch, **overrides: Any) -> None:
     )
     monkeypatch.setattr(
         "servicing_agent.agent.retail_orchestrator.search_retail_guidance",
-        overrides.get("search", lambda _conn, _session, _query: [_policy()]),
+        overrides.get("search", lambda _conn, _session, _query, **_filters: [_policy()]),
     )
     monkeypatch.setattr(
         "servicing_agent.agent.retail_orchestrator.get_applicable_policy",
-        overrides.get("policy", lambda _conn, _session, _policy_id: _policy()),
+        overrides.get("policy", lambda _conn, _session, _policy_id, **_filters: _policy()),
     )
 
 
@@ -290,7 +291,7 @@ def test_discovered_ticket_is_used_for_later_interaction_retrieval(monkeypatch):
         tickets=lambda _conn, _session, _order_id=None: [_ticket("TICKET-B")],
         ticket=lambda _conn, _session, ticket_id: _ticket(ticket_id),
         interactions=fake_interactions,
-        search=lambda _conn, _session, _query: [],
+        search=lambda _conn, _session, _query, **_filters: [],
     )
     result = run_retail_turn(
         object(), SESSION, "What did the representative tell me about my delayed order?"
@@ -427,10 +428,34 @@ def test_historical_payment_question_is_not_escalated(monkeypatch):
         return {"answer": "The order was paid by credit card.", "source_ids": [ORDER_ONE]}
 
     monkeypatch.setattr("servicing_agent.agent.retail_orchestrator.complete_json", fake_complete)
-    _patch_runtime(monkeypatch)
+    _patch_runtime(
+        monkeypatch,
+        payments=lambda *_: PaymentSummary.model_validate(_order(ORDER_ONE).model_dump()),
+    )
     result = run_retail_turn(object(), SESSION, f"How was payment made on order {ORDER_ONE}?")
     assert result["action"] == "answer"
     assert result["receipt"] is None
+
+
+def test_payment_fallback_rejects_bad_citations_and_unavailable_data(monkeypatch):
+    def complete(_conn, prompt, _schema):
+        if "You route a retail" in prompt:
+            return {"intent": "payment", "tools": ["get_payment_summary"]}
+        return {"answer": "unverified-token", "source_ids": ["not-a-source"]}
+
+    monkeypatch.setattr("servicing_agent.agent.retail_orchestrator.complete_json", complete)
+    _patch_runtime(
+        monkeypatch,
+        payments=lambda *_: PaymentSummary.model_validate(_order(ORDER_ONE).model_dump()),
+    )
+    question = f"How was order {ORDER_ONE} paid?"
+    result = run_retail_turn(object(), SESSION, question)
+    assert result["action"] == "answer" and result["source_ids"] == [ORDER_ONE]
+    assert result["invalid_citations"] == 1 and result["diagnostics"]["fallback"]
+    assert "unverified-token" not in result["answer"] and "credit card" in result["answer"]
+    _patch_runtime(monkeypatch)
+    missing = run_retail_turn(object(), SESSION, question)
+    assert missing["action"] == "escalate" and not missing["source_ids"]
 
 
 def test_missing_policy_is_reported_without_inventing_text(monkeypatch):
@@ -449,7 +474,7 @@ def test_missing_policy_is_reported_without_inventing_text(monkeypatch):
         return {"answer": "I can share the order status.", "source_ids": [ORDER_ONE]}
 
     monkeypatch.setattr("servicing_agent.agent.retail_orchestrator.complete_json", fake_complete)
-    _patch_runtime(monkeypatch, search=lambda _conn, _session, _query: [])
+    _patch_runtime(monkeypatch, search=lambda _conn, _session, _query, **_filters: [])
     result = run_retail_turn(
         object(), SESSION, f"What delivery policy applies to order {ORDER_ONE}?"
     )

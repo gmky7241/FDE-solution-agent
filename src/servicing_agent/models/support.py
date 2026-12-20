@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 Visibility = Literal["CUSTOMER", "INTERNAL"]
 DataOrigin = Literal["SYNTHETIC"]
+DocumentType = Literal["POLICY", "PRODUCT_GUIDE", "FAQ", "PROCEDURE"]
 
 
 class SupportTicket(BaseModel):
@@ -48,7 +49,7 @@ class SupportInteraction(BaseModel):
 
 class KnowledgeDocument(BaseModel):
     source_id: str
-    doc_type: Literal["POLICY", "PRODUCT_GUIDE"]
+    doc_type: DocumentType
     policy_id: str | None = None
     title: str
     version: str
@@ -63,7 +64,7 @@ class KnowledgeDocument(BaseModel):
 
 class KnowledgeCitation(BaseModel):
     source_id: str
-    doc_type: Literal["POLICY", "PRODUCT_GUIDE"]
+    doc_type: DocumentType
     policy_id: str | None = None
     title: str
     version: str

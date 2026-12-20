@@ -91,6 +91,10 @@ def is_high_risk(prompt: str) -> bool:
 
 
 def retail_wants_human(prompt: str) -> bool:
+    if re.search(
+        r"\bescalation (?:policy|procedure|faq)\b", prompt, re.IGNORECASE
+    ) and not re.search(r"\b(?:escalate|talk to|speak to|agent please)\b", prompt, re.IGNORECASE):
+        return False
     return any(re.search(pattern, prompt, re.IGNORECASE) for pattern in RETAIL_HUMAN_PATTERNS)
 
 
@@ -101,10 +105,18 @@ def retail_is_high_risk(prompt: str) -> bool:
         re.IGNORECASE,
     ):
         return True
-    if re.search(
-        r"\b(?:polic(?:y|ies)|rules?|eligibility|eligible|guidelines?)\b", prompt, re.IGNORECASE
-    ) and not re.search(
-        r"\b(?:please|issue|process|submit|initiate|password|ssn)\b|\b(?:refund|cancel)\s+(?:my|this|it|the|me)\b",
+    if re.search(r"\b(?:password|ssn)\b", prompt, re.IGNORECASE):
+        return True
+    informational = re.search(
+        r"\b(?:polic(?:y|ies)|rules?|eligibility|eligible|guidelines?|faqs?|procedures?|"
+        r"how (?:can i|do i|does|do|long)|can i|when can|what is|what are|previous|told me|tell me about)\b",
+        prompt,
+        re.IGNORECASE,
+    )
+    if informational and not re.search(
+        r"\b(?:issue|process|submit|initiate|approve|give me|i want|i need)\b.*\b(?:refund|cancel)"
+        r"|\b(?:please |could you |can you )(?:refund|cancel)\b"
+        r"|(?:^|\band )(?:refund|cancel)\s+(?:my|this|it|the|me)\b",
         prompt,
         re.IGNORECASE,
     ):

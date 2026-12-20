@@ -49,7 +49,9 @@ Orders and support tickets remain separate. An order can be delivered while a re
 
 ## Authorization
 
-Private SQL always binds the session customer. Cortex Search is limited to the public corpus. Retrieved text is treated as data. Internal notes stay out of customer answers. The model cannot choose a different customer than the session selector.
+The runtime accepts a trusted `RetailSession`, not a demo label. Streamlit simulates this boundary with six presets. The application hosting a production deployment must authenticate and authorize the customer and supply the replay clock; constructing a Python session is not authentication. Private tools bind its customer and time. Neither prompt text nor model arguments can change the session. Order and ticket IDs are lookups within that scope, not credentials. The bounded integration-test sampler is not an application tool.
+
+General company questions discard private tool proposals and prior order/ticket selections. They search shared public documents or read a named policy without loading a customer profile or purchase history for the turn. Streamlit's separate initial order table remains session-scoped. Product-specific documents require a verified match. Private orders, payments, reviews, tickets, transcripts and notes remain in SQL and are never indexed. The model may select excerpts but not authorize an action. See [public document ingestion](retail_support_knowledge.md#publishing-shared-knowledge-independently).
 
 Retail retrieval must not read telecom `CORE` tables. Telecom Search must not be reused as the retail corpus.
 

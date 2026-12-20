@@ -251,12 +251,34 @@ def load_support_rows(cur: Any, fixtures: Any, replace_all: bool) -> None:
 
 
 def load_knowledge_rows(cur: Any, documents: list[Any], replace_all: bool) -> None:
+    if validate_knowledge_documents(documents):
+        raise SupportLoadError("Invalid public knowledge; run the local validator.")
     rows = knowledge_rows(documents)
     if replace_all:
         replace_all_rows(cur, "SEARCH.RETAIL_PUBLIC_CORPUS", KNOWLEDGE_COLUMNS, rows)
         replace_all_rows(cur, "SEARCH.RETAIL_POLICY_DOCUMENTS", KNOWLEDGE_COLUMNS, rows)
         return
-    source_ids = [document.source_id for document in documents if document.visibility == "PUBLIC"]
+    source_ids = [document.source_id for document in documents]
+    # A source ID names one version. Permit corrections, not reassignment.
+    for doc in documents:
+        cur.execute(
+            """
+            SELECT COUNT(*) FROM SEARCH.RETAIL_POLICY_DOCUMENTS
+            WHERE SOURCE_ID = %s AND (DOC_TYPE <> %s OR VERSION <> %s
+              OR COALESCE(POLICY_ID, TITLE) <> %s
+              OR PRODUCT_CATEGORY IS DISTINCT FROM %s OR PRODUCT_ID IS DISTINCT FROM %s)
+        """,
+            (
+                doc.source_id,
+                doc.doc_type,
+                doc.version,
+                doc.policy_id or doc.title,
+                doc.product_category,
+                doc.product_id,
+            ),
+        )
+        if cur.fetchone()[0]:
+            raise SupportLoadError("Source ID already belongs to a different version or scope")
     delete_ids(cur, "SEARCH.RETAIL_PUBLIC_CORPUS", "SOURCE_ID", source_ids)
     delete_ids(cur, "SEARCH.RETAIL_POLICY_DOCUMENTS", "SOURCE_ID", source_ids)
     insert_rows(cur, "SEARCH.RETAIL_POLICY_DOCUMENTS", KNOWLEDGE_COLUMNS, rows)
@@ -284,21 +306,29 @@ def publish_fixtures(
     replace_all: bool,
 ) -> dict[str, object]:
     try:
-        load_support_rows(cur, fixtures, replace_all)
+        if fixtures is not None:
+            load_support_rows(cur, fixtures, replace_all)
+        elif replace_all:
+            raise SupportLoadError("Knowledge-only loads must be incremental")
         load_knowledge_rows(cur, documents, replace_all)
         # Include versions retained by incremental loads, not only incoming files.
         cur.execute("""
             SELECT COUNT(*) FROM SEARCH.RETAIL_POLICY_DOCUMENTS a
-            JOIN SEARCH.RETAIL_POLICY_DOCUMENTS b ON a.POLICY_ID = b.POLICY_ID
-            AND a.SOURCE_ID < b.SOURCE_ID
-            WHERE a.DOC_TYPE = 'POLICY' AND b.DOC_TYPE = 'POLICY'
-            AND (a.EFFECTIVE_TO IS NULL OR b.EFFECTIVE_FROM <= a.EFFECTIVE_TO)
-            AND (b.EFFECTIVE_TO IS NULL OR a.EFFECTIVE_FROM <= b.EFFECTIVE_TO)
+            JOIN SEARCH.RETAIL_POLICY_DOCUMENTS b ON a.DOC_TYPE = b.DOC_TYPE
+              AND COALESCE(a.POLICY_ID,a.TITLE) = COALESCE(b.POLICY_ID,b.TITLE)
+              AND a.PRODUCT_ID IS NOT DISTINCT FROM b.PRODUCT_ID
+              AND a.PRODUCT_CATEGORY IS NOT DISTINCT FROM b.PRODUCT_CATEGORY
+              AND a.SOURCE_ID < b.SOURCE_ID
+            WHERE a.VERSION = b.VERSION OR (
+              (a.EFFECTIVE_TO IS NULL OR b.EFFECTIVE_FROM <= a.EFFECTIVE_TO)
+              AND (b.EFFECTIVE_TO IS NULL OR a.EFFECTIVE_FROM <= b.EFFECTIVE_TO))
         """)
         if cur.fetchone()[0]:
-            raise SupportLoadError("Overlapping stored policy versions")
+            raise SupportLoadError("Duplicate or overlapping stored document versions")
         counts = {
-            "tickets": fetch_value(cur, "SELECT COUNT(*) FROM SUPPORT.TICKETS"),
+            "tickets": fetch_value(cur, "SELECT COUNT(*) FROM SUPPORT.TICKETS")
+            if fixtures is not None
+            else None,
             "knowledge_documents": fetch_value(
                 cur, "SELECT COUNT(*) FROM SEARCH.RETAIL_PUBLIC_DOCUMENTS"
             ),
@@ -315,6 +345,11 @@ def publish_fixtures(
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--knowledge-only",
+        action="store_true",
+        help="Incremental public documents only; do not load private support records",
+    )
     parser.add_argument(
         "--connection",
         required=True,
@@ -340,6 +375,8 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
+    if args.knowledge_only and args.replace_all:
+        raise SystemExit("Knowledge-only publication does not permit --replace-all.")
     if args.connection == "servicing_app":
         raise SystemExit("Support load cannot use the servicing_app connection.")
     if args.replace_all and not args.confirm_replace:
@@ -347,26 +384,26 @@ def main() -> None:
     if args.confirm_replace and not args.replace_all:
         raise SystemExit("--confirm-replace is valid only with --replace-all.")
     try:
-        fixtures = load_support_fixtures()
+        fixtures = None if args.knowledge_only else load_support_fixtures()
         documents = load_knowledge_documents()
     except (OSError, ValueError, ValidationError, json.JSONDecodeError) as exc:
         raise SystemExit(str(exc)) from exc
-    if not fixtures.tickets or not documents:
+    if (fixtures is not None and not fixtures.tickets) or not documents:
         raise SystemExit(
             "Candidate-authored support fixtures and knowledge documents are still pending."
         )
-    failures = (
-        validate_support_fixtures(fixtures)
-        + validate_journey_completeness(fixtures)
-        + validate_knowledge_documents(documents)
-    )
+    failures = validate_knowledge_documents(documents)
+    if fixtures is not None:
+        failures += validate_support_fixtures(fixtures) + validate_journey_completeness(fixtures)
     if failures:
         raise SystemExit(json.dumps({"ok": False, "failures": failures}, indent=2))
     conn = snowflake.connector.connect(connection_name=args.connection, autocommit=False)
     try:
         with conn.cursor() as cur:
             require_setup_session(cur, args.reviewed_setup)
-            ownership_failures = validate_order_ownership(cur, fixtures)
+            ownership_failures = (
+                validate_order_ownership(cur, fixtures) if fixtures is not None else []
+            )
             if ownership_failures:
                 raise SystemExit(
                     json.dumps({"ok": False, "failures": ownership_failures}, indent=2)

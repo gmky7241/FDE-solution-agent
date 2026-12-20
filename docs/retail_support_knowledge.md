@@ -1,8 +1,8 @@
 # Retail support history and public knowledge
 
-Status: empty SUPPORT and retail knowledge objects were created with the reviewed setup connection. Candidate-authored tickets, policy text, product guides, and evaluation expectations remain pending. `RETAIL_POLICY_SEARCH` is not created. Orchestration and Streamlit are unchanged.
+Status: empty SUPPORT and retail knowledge objects were created with the reviewed setup connection. Candidate-authored tickets, approved public documents, and evaluation expectations remain pending. `RETAIL_POLICY_SEARCH` is not activated.
 
-Private support history is retrieved with customer-scoped SQL. Public policies and product guides are retrieved from a separate retail knowledge corpus. Telecom `CORE`, `SEARCH.PUBLIC_CORPUS`, and `SEARCH.PUBLIC_POLICY_SEARCH` stay unchanged.
+Private support history is retrieved with customer-scoped SQL. Public policies, product guides, FAQs and servicing procedures use a separate retail knowledge corpus. Telecom `CORE`, `SEARCH.PUBLIC_CORPUS`, and `SEARCH.PUBLIC_POLICY_SEARCH` stay unchanged.
 
 ## Layout
 
@@ -10,6 +10,8 @@ Private support history is retrieved with customer-scoped SQL. Public policies a
 data/synthetic/          Candidate-authored ticket, event, transcript, and note fixtures
 knowledge/policies/      Candidate-authored policy documents
 knowledge/products/      Candidate-authored product guides
+knowledge/faqs/          Optional public FAQ documents
+knowledge/procedures/    Optional public customer procedures
 evals/scenarios/         Scenario inputs, not loaded into the agent
 evals/expected_outcomes/ Evaluation answers, inaccessible to the agent
 ```
@@ -73,6 +75,21 @@ uv run pytest tests/unit/test_support_knowledge.py tests/unit/test_support_setup
 ```
 
 Empty fixtures and blank knowledge templates are valid and reported as pending.
+
+## Publishing shared knowledge independently
+
+The loader discovers Markdown files recursively under `knowledge/`. No customer fixture, scenario, tool registration or orchestration change is needed for additional documents in the supported classes. The physical table name `RETAIL_POLICY_DOCUMENTS` is historical; `DOC_TYPE` distinguishes the classes.
+
+1. Copy a blank knowledge template to a new `.md` file. Use plain `key: value` lines between `---` markers and an independently authored, nonempty public body. Use `POLICY` for delivery, return, cancellation, refund, warranty or other policy families; `PRODUCT_GUIDE` for item guidance; `FAQ` for public questions; `PROCEDURE` for customer-facing instructions. Never include internal procedures, order/payment details, reviews, transcripts, notes, tickets or gold answers. A human must review the text for privacy and approval. Metadata validation alone cannot establish either.
+2. Set `source_id` (unique per version), `doc_type`, `title`, `version`, `effective_from` (YYYY-MM-DD), optional inclusive `effective_to`, `visibility: PUBLIC` and `data_origin: SYNTHETIC`. Use a stable `policy_id` for each policy family. For other types this field can hold a stable document family ID; if omitted, title is the family key. Do not change a fallback title between versions. Leave `product_id` and `product_category` blank for company-wide material. A guide needs at least one. If both are present, the same authorized order item must match both.
+3. Within each type, family and product scope, version labels must be distinct and date ranges cannot overlap. To supersede open-ended content, end the earlier file before the new start and include both files. Reusing a source ID for a different family, scope or version is rejected. Incremental publication does not remove omitted files; end-date withdrawn versions explicitly.
+4. Run the local validator above. Review every populated Markdown file, since the next step submits the complete local public batch. **Only after explicit setup approval**, with the existing reviewed objects and credentials, the publication command is:
+
+```bash
+uv run python scripts/load_support_knowledge.py --knowledge-only --connection servicing_setup --reviewed-setup
+```
+
+This path does not read or modify support fixtures or tables, does not permit `--replace-all`, and does not create a service. It updates both public tables transactionally. Serialize publishers. The first Search activation and grants require separate review of `sql/12_retail_search_service.sql`. After index refresh, run the non-preset verification in the README with `REQUIRE_PUBLIC_SEARCH=1`. Search candidates must match the public SQL view, effective version and product scope; mismatched or stale hits are withheld. Literal excerpts must match a retrieved source. Human review is still required for relevance and interpretation.
 
 ## Reviewed Snowflake setup
 

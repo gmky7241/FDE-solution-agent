@@ -46,7 +46,9 @@ def strings(value: list[str] | str | None) -> list[str]:
     return [value] if isinstance(value, str) else value or []
 
 
-def load_pairs(root: Path = EVALS_DIR) -> list[tuple[dict[str, Any], ExpectedOutcome]]:
+def load_pairs(
+    root: Path = EVALS_DIR, *, approved_sessions: Path | None = None
+) -> list[tuple[dict[str, Any], ExpectedOutcome]]:
     outcomes = load_expected_outcomes(root / "expected_outcomes")
     if validate_expected_outcomes(outcomes):
         raise ValueError("Missing or duplicate outcome fields")
@@ -57,6 +59,17 @@ def load_pairs(root: Path = EVALS_DIR) -> list[tuple[dict[str, Any], ExpectedOut
         for c in RETAIL_DEMO_CUSTOMERS
         for t in c["as_of_options"]
     }
+    # Explicit operator input, separate from scenario content and never available to chat.
+    if approved_sessions is not None:
+        entries = json.loads(approved_sessions.read_text(encoding="utf-8"))
+        if not isinstance(entries, list):
+            raise ValueError("Expected a list of approved customer/replay pairs")
+        for entry in entries:
+            customer = entry["customer_unique_id"]
+            clock = datetime.fromisoformat(entry["as_of_timestamp"])
+            if not re.fullmatch("[0-9a-f]{32}", customer) or clock.tzinfo is not None:
+                raise ValueError("Invalid evaluation customer/replay pair")
+            sessions.add((customer, clock))
     for path in sorted((root / "scenarios").iterdir()):
         if path.suffix not in {".yaml", ".json"} or path.stem.endswith("_template"):
             continue
@@ -73,7 +86,7 @@ def load_pairs(root: Path = EVALS_DIR) -> list[tuple[dict[str, Any], ExpectedOut
             raise ValueError("Unknown customer/replay pair")
         if (
             not isinstance(case.get("follow_ups", []), list)
-            or not outcome.expected_tools
+            or outcome.expected_tools is None
             or not set(outcome.expected_tools) <= RETAIL_ALLOWED_TOOLS
         ):
             raise ValueError("Missing/unknown expected tools or invalid follow-ups")
@@ -254,9 +267,14 @@ def export(result: dict[str, Any], directory: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true")
+    parser.add_argument(
+        "--approved-sessions",
+        type=Path,
+        help="Operator-approved JSON list of additional evaluation sessions",
+    )
     args = parser.parse_args()
     try:
-        pairs = load_pairs()
+        pairs = load_pairs(approved_sessions=args.approved_sessions)
     except (TypeError, ValueError, KeyError, OSError, yaml.YAMLError):
         raise SystemExit(
             "Evaluation blocked: supply valid paired scenarios and outcomes; see evals templates."

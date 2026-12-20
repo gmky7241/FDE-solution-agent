@@ -31,8 +31,8 @@ class RecordingCursor:
         if self.fail_on and self.fail_on in sql:
             raise RuntimeError("forced load failure")
 
-    def fetchone(self):
-        return (1,)
+    def fetchone(self) -> tuple[int]:
+        return (0,)
 
 
 class RecordingConnection:
@@ -115,3 +115,27 @@ def test_failed_load_rolls_back_without_commit():
         publish_fixtures(conn, cursor, _fixtures(), _documents(), replace_all=False)
     assert conn.commits == 0
     assert conn.rollbacks == 1
+
+
+def test_publication_without_tickets_does_not_touch_support():
+    cursor = RecordingCursor()
+    conn = RecordingConnection()
+    counts = publish_fixtures(conn, cursor, None, _documents(), replace_all=False)
+    assert counts["tickets"] is None and conn.commits == 1
+    assert all("SUPPORT." not in sql for sql, _ in cursor.statements)
+    assert any("INSERT INTO SEARCH.RETAIL_PUBLIC_CORPUS" in sql for sql, _ in cursor.statements)
+    with pytest.raises(SupportLoadError):
+        publish_fixtures(conn, cursor, None, _documents(), replace_all=True)
+
+
+def test_document_reassignment_rolls_back_before_publication():
+    class Conflict(RecordingCursor):
+        def fetchone(self):
+            return (1,)
+
+    cursor = Conflict()
+    conn = RecordingConnection()
+    with pytest.raises(SupportLoadError):
+        publish_fixtures(conn, cursor, None, _documents(), replace_all=False)
+    assert conn.rollbacks == 1 and not conn.commits
+    assert not any("DELETE" in sql or "INSERT" in sql for sql, _ in cursor.statements)
