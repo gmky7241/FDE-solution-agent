@@ -11,9 +11,16 @@ The running application is the retail Streamlit chat:
 3. Cortex `AI_COMPLETE` returns a structured tool route.
 4. Python executes only allowlisted, customer-scoped retail tools.
 5. Deterministic rules keep orders and tickets separate, filter citations, and gate handoff.
-6. The app returns a grounded answer, one clarification, or a pending handoff message.
+6. The app returns an answer, one clarification, or a pending handoff. Purchase lists use the order table without a second model call. Operational answers use source checks and deterministic fallbacks. For support and policy questions the model selects verbatim excerpts and flags uncertainty; Python verifies source membership and substring matches. These checks do not prove semantic correctness.
+7. Only a session-bound confirmation button can initiate a simulated write. The model has no write tool. Switching customer or replay resets conversation, order cache, selection, diagnostics and pending confirmation.
 
-Telecom Snowflake objects, tools, and the previous Streamlit baseline remain available in Git history for rollback. Escalation writes remain a later milestone.
+Telecom Snowflake objects and tools remain isolated. The previous Streamlit baseline remains in Git history for rollback.
+
+### Handoff boundary
+
+`RETAIL_HANDOFF_ENABLED` defaults off. `tools/escalation_retail.py` rechecks ownership and builds a summary from visible facts in a separate restricted session. The proposed `sql/14_retail_escalations.sql` uses an enforced unique open key (customer, order, ticket, normalized reason, OPEN). An ordinary Snowflake table's informational uniqueness constraint would not serialize concurrent inserts. Hybrid tables require account availability and cost review. The app role receives no update/delete privileges. Any future close workflow must retire the open key atomically.
+
+The lookup binds both customer and replay. Across replays the same open key prevents a second insert without exposing another replay's receipt. After an insert, collision or ambiguous commit, the app reads back through a fresh restricted session with latest writes enabled. No verified row means no receipt. This is simulated persistence, not external dispatch.
 
 ## Target retail flow
 
@@ -36,7 +43,7 @@ Orders and support tickets remain separate. An order can be delivered while a re
 | `src/servicing_agent/tools/` | Customer, ticket, knowledge, escalation | Retail order, support, and public knowledge tools; keep tickets separate from orders |
 | `src/servicing_agent/services/` | Snowflake session checks, `AI_COMPLETE`, Cortex Search | Reuse; point Search at an isolated retail public corpus |
 | `src/servicing_agent/models/` | Telecom account and ticket contracts | Add retail customer, order, and support contracts |
-| `sql/` | Telecom roles, foundation, and Search | Retail setup and grants live in `sql/04`–`sql/13`; keep existing files |
+| `sql/` | Telecom roles, foundation, and Search | Retail setup and grants live in `sql/04`–`sql/14`; review new changes separately |
 
 `streamlit_app.py` stays at the repository root so Streamlit can rerun the page script directly.
 
@@ -56,4 +63,4 @@ Retail retrieval must not read telecom `CORE` tables. Telecom Search must not be
 
 ## Out of this increment
 
-Salesforce, Agentforce, a CLI entry point, and a separate evaluation harness remain later decisions. Blank `evals/` templates exist so candidate-authored expectations stay outside application code.
+Salesforce and Agentforce remain production options only. `scripts/evaluate_retail.py` is a separate read-only test driver, not another customer application. It exports sanitized observations outside the runtime corpus. SQL and search timers cover whole tool calls, including connector and validation overhead; model-call counts measure attempts, not billed tokens. Session diagnostics exclude raw prompts, model reasoning and internal note text.

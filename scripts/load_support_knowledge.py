@@ -17,7 +17,6 @@ from setup_support_knowledge import fetch_value, require_setup_session
 from support_knowledge import (
     load_knowledge_documents,
     load_support_fixtures,
-    pending_business_content,
     validate_journey_completeness,
     validate_knowledge_documents,
     validate_support_fixtures,
@@ -40,23 +39,26 @@ KNOWLEDGE_TABLES = (
 )
 
 
-def _order_owner(cur: Any, order_id: str) -> str | None:
-    cur.execute(
-        "SELECT CUSTOMER_UNIQUE_ID FROM RETAIL.ORDER_SUMMARY WHERE ORDER_ID = %s",
-        (order_id,),
-    )
-    row = cur.fetchone()
-    return None if row is None else str(row[0])
-
-
 def validate_order_ownership(cur: Any, fixtures: Any) -> list[str]:
     failures: list[str] = []
     for ticket in fixtures.tickets:
-        owner = _order_owner(cur, ticket.order_id)
-        if owner is None:
+        cur.execute(
+            "SELECT CUSTOMER_UNIQUE_ID, ORDER_PURCHASE_TIMESTAMP FROM RETAIL.ORDER_SUMMARY WHERE ORDER_ID = %s",
+            (ticket.order_id,),
+        )
+        row = cur.fetchone()
+        if not row:
             failures.append(f"ticket {ticket.ticket_id} references missing order")
-        elif owner != ticket.customer_unique_id:
+        elif row[0] != ticket.customer_unique_id:
             failures.append(f"ticket {ticket.ticket_id} order owner mismatch")
+        elif not row[1] or row[1] > ticket.opened_at:
+            failures.append(f"ticket {ticket.ticket_id} predates its order")
+        cur.execute(
+            "SELECT COUNT(*) FROM SUPPORT.TICKETS WHERE TICKET_ID = %s AND (CUSTOMER_UNIQUE_ID <> %s OR ORDER_ID <> %s)",
+            (ticket.ticket_id, ticket.customer_unique_id, ticket.order_id),
+        )
+        if cur.fetchone()[0]:
+            failures.append(f"ticket {ticket.ticket_id} cannot be reassigned")
     return failures
 
 
@@ -284,6 +286,17 @@ def publish_fixtures(
     try:
         load_support_rows(cur, fixtures, replace_all)
         load_knowledge_rows(cur, documents, replace_all)
+        # Include versions retained by incremental loads, not only incoming files.
+        cur.execute("""
+            SELECT COUNT(*) FROM SEARCH.RETAIL_POLICY_DOCUMENTS a
+            JOIN SEARCH.RETAIL_POLICY_DOCUMENTS b ON a.POLICY_ID = b.POLICY_ID
+            AND a.SOURCE_ID < b.SOURCE_ID
+            WHERE a.DOC_TYPE = 'POLICY' AND b.DOC_TYPE = 'POLICY'
+            AND (a.EFFECTIVE_TO IS NULL OR b.EFFECTIVE_FROM <= a.EFFECTIVE_TO)
+            AND (b.EFFECTIVE_TO IS NULL OR a.EFFECTIVE_FROM <= b.EFFECTIVE_TO)
+        """)
+        if cur.fetchone()[0]:
+            raise SupportLoadError("Overlapping stored policy versions")
         counts = {
             "tickets": fetch_value(cur, "SELECT COUNT(*) FROM SUPPORT.TICKETS"),
             "knowledge_documents": fetch_value(
@@ -333,16 +346,15 @@ def main() -> None:
         raise SystemExit("Full replacement requires --replace-all and --confirm-replace.")
     if args.confirm_replace and not args.replace_all:
         raise SystemExit("--confirm-replace is valid only with --replace-all.")
-    pending = pending_business_content()
-    if pending["support_fixtures_pending"] or pending["knowledge_documents_pending"]:
-        raise SystemExit(
-            "Candidate-authored support fixtures and knowledge documents are still pending."
-        )
     try:
         fixtures = load_support_fixtures()
         documents = load_knowledge_documents()
     except (OSError, ValueError, ValidationError, json.JSONDecodeError) as exc:
         raise SystemExit(str(exc)) from exc
+    if not fixtures.tickets or not documents:
+        raise SystemExit(
+            "Candidate-authored support fixtures and knowledge documents are still pending."
+        )
     failures = (
         validate_support_fixtures(fixtures)
         + validate_journey_completeness(fixtures)

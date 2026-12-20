@@ -1,4 +1,6 @@
 scenario_id:
+category:
+reviewed: false
 customer_unique_id:
 order_id:
 as_of_timestamp:
@@ -6,6 +8,7 @@ as_of_timestamp:
 business_context:
 
 customer_question:
+follow_ups: []
 
 support_ticket:
   ticket_id:

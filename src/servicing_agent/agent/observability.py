@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any
 
 MODEL_TOOLS = {"ai_complete_route", "ai_complete_answer"}
-SEARCH_TOOLS = {"search_retail_guidance", "get_applicable_policy"}
+SEARCH_TOOLS = {"search_retail_guidance"}
 SQL_TOOLS = {
+    "get_applicable_policy",
     "get_customer_profile",
     "list_customer_orders",
     "get_order_details",
@@ -18,6 +20,31 @@ SQL_TOOLS = {
     "get_ticket_events",
     "get_interactions",
 }
+
+INTENTS = {
+    "order_status",
+    "purchase_history",
+    "orders",
+    "order_items",
+    "payment",
+    "review",
+    "ticket_status",
+    "support",
+    "history",
+    "policy",
+    "product_guidance",
+    "escalation",
+    "account",
+    "clarification",
+    "fallback",
+    "order_tracking",
+    "delivery_status",
+    "support_history",
+}
+
+
+def safe_refs(ids: list[str]) -> list[str]:
+    return ["ref-" + hashlib.sha256(value.encode()).hexdigest()[:10] for value in ids]
 
 
 def _step_ms(step: dict[str, Any]) -> int:
@@ -32,12 +59,15 @@ def summarize_turn(
     latency_ms: int,
     action: str,
     source_ids: list[str],
+    retrieved_ids: list[str] | None = None,
+    reason: str | None = None,
 ) -> dict[str, Any]:
     routing_ms = 0
     answer_ms = 0
     sql_ms = 0
     search_ms = 0
     model_calls = 0
+    intent = "unknown"
     tool_outcomes: list[dict[str, str]] = []
     for step in trace:
         tool = str(step.get("tool") or "")
@@ -47,6 +77,8 @@ def summarize_turn(
             model_calls += 1
         if tool == "ai_complete_route":
             routing_ms += elapsed
+            name = str(step["detail"].get("intent", "fallback")).lower()
+            intent = name if name in INTENTS else "other"
         elif tool == "ai_complete_answer":
             answer_ms += elapsed
         elif tool in SEARCH_TOOLS:
@@ -63,6 +95,13 @@ def summarize_turn(
         "latency_ms": latency_ms,
         "model_calls": model_calls,
         "tool_outcomes": tool_outcomes,
-        "evidence_ids": list(source_ids),
+        "intent": intent,
+        "model_ms": routing_ms + answer_ms,
+        "decision_reason": reason,
+        "fallback": any(
+            s["outcome"] in {"error", "fallback", "rejected", "skipped_budget"} for s in trace
+        ),
+        "evidence_ids": safe_refs(source_ids),
+        "retrieved_ids": safe_refs(retrieved_ids or []),
         "action": action,
     }

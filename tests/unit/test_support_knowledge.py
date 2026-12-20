@@ -28,30 +28,40 @@ from support_knowledge import (
     load_support_fixtures,
     parse_knowledge_markdown,
     pending_business_content,
+    validate_customer_b,
     validate_expected_outcomes,
     validate_journey_completeness,
     validate_knowledge_documents,
     validate_support_fixtures,
 )
 
-ROOT = Path(__file__).resolve().parents[2]
 CUSTOMER = "7c9413ff10fed052fb495b0ad0cec637"
 SESSION = RetailSession(customer_unique_id=CUSTOMER, as_of=datetime(2018, 4, 1, 12, 0, 0))
 
 
-def test_blank_business_content_stays_pending():
+def test_blank_business_content_stays_pending(tmp_path: Path, monkeypatch):
+    for name in ("tickets", "ticket_events", "transcripts", "case_notes"):
+        (tmp_path / f"{name}.json").write_text("[]")
+    (tmp_path / "policies").mkdir()
+    (tmp_path / "policies/delivery.md").write_text("---\ndoc_type: POLICY\n---\n")
+    monkeypatch.setattr("support_knowledge.SYNTHETIC_DIR", tmp_path)
+    monkeypatch.setattr("support_knowledge.KNOWLEDGE_DIR", tmp_path)
+    monkeypatch.setattr("support_knowledge.OUTCOME_DIR", tmp_path / "outcomes")
     fixtures = load_support_fixtures()
     documents = load_knowledge_documents()
     pending = pending_business_content()
     assert fixtures.tickets == []
     assert documents == []
+    assert len(validate_customer_b(fixtures, documents)) == 3
     assert pending["support_fixtures_pending"] is True
     assert pending["knowledge_documents_pending"] is True
     assert pending["evaluation_expectations_pending"] is True
 
 
-def test_blank_knowledge_templates_are_not_loaded():
-    delivery = parse_knowledge_markdown(ROOT / "knowledge" / "policies" / "delivery.md")
+def test_blank_knowledge_templates_are_not_loaded(tmp_path):
+    path = tmp_path / "delivery.md"
+    path.write_text("---\nsource_id:\ndoc_type: POLICY\n---\n")
+    delivery = parse_knowledge_markdown(path)
     assert delivery is None
 
 
@@ -299,6 +309,10 @@ def test_search_skips_private_and_expired_documents(monkeypatch):
         return payload
 
     monkeypatch.setattr("servicing_agent.tools.knowledge_retail.fetch_value", fake_fetch_value)
+    monkeypatch.setattr(
+        "servicing_agent.tools.knowledge_retail.fetch_all",
+        lambda *_: [{k.lower(): v for k, v in payload[2].items()}],
+    )
     results = search_retail_guidance(object(), SESSION, "delivery")
     assert [document.source_id for document in results] == ["PUB1"]
     citation = customer_citation(results[0])
@@ -307,6 +321,8 @@ def test_search_skips_private_and_expired_documents(monkeypatch):
     assert citation.data_origin == "SYNTHETIC"
     assert citation.title == "Delivery"
     assert not hasattr(citation, "chunk_text")
+    monkeypatch.setattr("servicing_agent.tools.knowledge_retail.fetch_all", lambda *_: [])
+    assert search_retail_guidance(object(), SESSION, "delivery") == []
 
 
 def test_search_excludes_future_policies_and_mismatched_categories(monkeypatch):
@@ -372,10 +388,15 @@ def test_search_excludes_future_policies_and_mismatched_categories(monkeypatch):
     def fake_fetch_value(_conn, sql, params=None):
         assert params is not None
         request = json.loads(str(params[1]))
-        assert request["filter"] == {"@eq": {"PRODUCT_CATEGORY": "furniture_decor"}}
+        assert {"@eq": {"PRODUCT_CATEGORY": "furniture_decor"}} in request["filter"]["@and"]
+        assert request["limit"] > 4
         return payload
 
     monkeypatch.setattr("servicing_agent.tools.knowledge_retail.fetch_value", fake_fetch_value)
+    monkeypatch.setattr(
+        "servicing_agent.tools.knowledge_retail.fetch_all",
+        lambda *_: [{k.lower(): v for k, v in payload[2].items()}],
+    )
     results = search_retail_guidance(
         object(), SESSION, "delivery", product_category="furniture_decor"
     )

@@ -80,7 +80,7 @@ def get_applicable_policy(
         (policy_id,),
     )
     applicable = [row for row in rows if policy_effective_on(row, session.as_of)]
-    if not applicable:
+    if len(applicable) != 1:
         return UNAVAILABLE_POLICY
     return KnowledgeDocument.model_validate(applicable[0])
 
@@ -91,7 +91,17 @@ def search_retail_guidance(
     query: str,
     product_category: str | None = None,
     limit: int = 4,
+    *,
+    doc_type: str | None = None,
 ) -> list[KnowledgeDocument]:
+    if not query.strip() or limit < 1:
+        return []
+    # Overfetch for post-filtering, including expired versions and stale index rows.
+    filters: list[dict[str, Any]] = [{"@lte": {"EFFECTIVE_FROM": session.as_of.date().isoformat()}}]
+    if product_category:
+        filters.append({"@eq": {"PRODUCT_CATEGORY": product_category}})
+    if doc_type:
+        filters.append({"@eq": {"DOC_TYPE": doc_type}})
     payload: dict[str, Any] = {
         "query": query,
         "columns": [
@@ -108,10 +118,9 @@ def search_retail_guidance(
             "CHUNK_TEXT",
             "DATA_ORIGIN",
         ],
-        "limit": limit,
+        "limit": min(100, max(20, limit * 5)),
+        "filter": filters[0] if len(filters) == 1 else {"@and": filters},
     }
-    if product_category:
-        payload["filter"] = {"@eq": {"PRODUCT_CATEGORY": product_category}}
     raw = fetch_value(
         conn,
         """
@@ -124,7 +133,7 @@ def search_retail_guidance(
     if raw is None:
         return []
     results = json.loads(raw) if isinstance(raw, str) else raw
-    documents: list[KnowledgeDocument] = []
+    candidates: dict[str, KnowledgeDocument] = {}
     for item in results:
         row = _public_search_row(item)
         if row.get("visibility") != "PUBLIC":
@@ -135,8 +144,23 @@ def search_retail_guidance(
             continue
         if not policy_effective_on(row, session.as_of):
             continue
-        documents.append(KnowledgeDocument.model_validate(row))
-    return documents
+        if doc_type and row.get("doc_type") != doc_type:
+            continue
+        doc = KnowledgeDocument.model_validate(row)
+        candidates[doc.source_id] = doc
+    if not candidates:
+        return []
+    # The index can lag behind a corrected or withdrawn document. Fail closed on drift.
+    markers = ", ".join(["%s"] * len(candidates))
+    rows = fetch_all(
+        conn,
+        f"""SELECT {PUBLIC_DOCUMENT_COLUMNS}
+        FROM SEARCH.RETAIL_PUBLIC_DOCUMENTS WHERE SOURCE_ID IN ({markers})
+        AND VISIBILITY = 'PUBLIC' AND DATA_ORIGIN = 'SYNTHETIC'""",
+        tuple(candidates),
+    )
+    current = {row["source_id"]: KnowledgeDocument.model_validate(row) for row in rows}
+    return [doc for key, doc in candidates.items() if current.get(key) == doc][:limit]
 
 
 def load_public_document(

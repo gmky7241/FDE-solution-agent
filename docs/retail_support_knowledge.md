@@ -117,6 +117,10 @@ Evaluation readiness reads only `evals/expected_outcomes/`. Scenario input files
 
 Load can proceed with one authored journey. Leave unused policy and product files blank.
 
+For the stricter **Customer B release gate**, use `customer_unique_id` `7c9413ff10fed052fb495b0ad0cec637` and `order_id` `a3ba21f961c9d61f7502766974371616` (reference `371616`). By `2018-04-01 12:00:00` the linked ticket needs an event, a CUSTOMER transcript, a CUSTOMER note and an INTERNAL note. The delivery policy in `knowledge/policies/delivery.md` must identify a policy with non-overlapping versions covering that replay and `2018-04-18 00:00:00`. Use distinct source IDs. Effective end dates are inclusive. The candidate supplies the events, wording, dates, rules and intended decisions. Do not backdate content just to satisfy a test.
+
+`uv run python scripts/validate_support_knowledge.py --require-b` is local only. The ordinary incremental load requirements below are less strict. Passing local validation does not establish publication or live retrieval. See the [release checks](../README.md#customer-b-release-check).
+
 Required for the first load:
 
 | File | Required fields |
@@ -142,7 +146,7 @@ Not required for the first load:
 - Blank policy files that the journey does not use
 - `evals/scenarios/` or `evals/expected_outcomes/`
 
-Evaluation files can be authored in parallel. A completed outcome file needs `scenario_id`, `visible_facts`, `forbidden_disclosures`, `clarification_required`, `escalation_required`, and `expected_sources`. Keep those answers out of application code and public Search.
+Evaluation files can be authored in parallel. Use the [paired evaluation contract](../README.md#evaluation) including `expected_tools`. Keep those answers out of application code and public Search.
 
 ## Candidate templates
 

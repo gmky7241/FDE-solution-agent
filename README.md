@@ -10,14 +10,14 @@ The stack is Python 3.13, Snowflake SQL, Cortex AI, Cortex Search, and Streamlit
 
 ## Intended retail behavior
 
-One Streamlit page, after the retail milestones land:
+One Streamlit page:
 
 - Simulated customer selector
 - Visible replay / as-of time
 - Customer chat
 - Compact execution trace
-- Escalation receipt and open-handoff list
-- Lightweight session evaluation table
+- Gated escalation offer, confirmation, verified receipt and reference lookup
+- Session diagnostics; the offline evaluation report is separate
 
 Locked retail use cases:
 
@@ -44,7 +44,7 @@ The Streamlit page now uses the retail session customer, replay clock, and `run_
 | E | 2017-12-17 00:00:00 |
 | F | 2018-01-01 00:00:00 |
 
-Support history, approved policy text, and escalation writes remain unavailable until those later milestones are complete.
+The operational path uses live Snowflake and Cortex AI. Missing support history or policy text is reported, not synthesized. Handoff persistence is off by default. The release gate is the approved Customer B journey, not the operational smoke test.
 
 ## Architecture
 
@@ -118,12 +118,31 @@ uv run streamlit run streamlit_app.py
 
 ```bash
 uv run ruff check .
-uv run ruff format .
+uv run ruff format --check .
 uv run pyright
 uv run pytest
 ```
 
-Unit tests cover telecom guardrails and Pydantic contracts. Dataset integrity tests skip when the local Olist working copies are absent, unless `REQUIRE_OLIST_DATA=1` is set. Live retrieval and chat still need the Snowflake runtime.
+`REQUIRE_OLIST_DATA=1 uv run pytest -q -rs` requires the verified local data. Live checks below use the restricted application role and existing services, and may consume credits:
+
+```bash
+REQUIRE_RETAIL_APP=1 REQUIRE_SUPPORT_APP=1 uv run pytest -q -rs tests/integration/test_retail_retrieval.py tests/integration/test_support_retrieval.py
+REQUIRE_RETAIL_AGENT=1 uv run pytest -q tests/integration/test_retail_agent_live.py
+```
+
+### Customer B release check
+
+1. Complete the [candidate fields](docs/retail_support_knowledge.md#first-journey-minimum-files-and-required-fields). `uv run python scripts/validate_support_knowledge.py --require-b` must pass. Empty templates do not qualify.
+2. Separately review publication, Search service costs/permissions (`sql/12_retail_search_service.sql`) and the isolated hybrid table and grants (`sql/14_retail_escalations.sql`). Do not apply migrations during application startup. Check account support and both enforced keys before enabling writes.
+3. After approved publication and indexing, run `REQUIRE_SUPPORT_APP=1 REQUIRE_B_JOURNEY=1 uv run pytest -q -rs tests/integration/test_support_retrieval.py tests/integration/test_customer_b_journey.py`. The final persistence step skips without explicit consent.
+4. **Writes a simulated runtime record:** only after migration and explicit write approval, run `RETAIL_HANDOFF_ENABLED=1 CONFIRM_B_HANDOFF=1 REQUIRE_B_JOURNEY=1 uv run pytest -q -rs tests/integration/test_customer_b_journey.py`. Two simultaneous confirmations must return the same committed receipt, readable by B and unavailable to A. Run initially with no matching open record to exercise insertion; subsequent runs test reuse. Separately run `RETAIL_HANDOFF_ENABLED=1 uv run streamlit run streamlit_app.py` for the approved UI test. Check decline, retry, reference lookup, customer switch, replay switch, restart and independent review of the answer.
+5. Do not freeze on skips. Record the verified revision with `git rev-parse HEAD` only after checking the committed worktree and repeating the gates.
+
+### Evaluation
+
+Copy the two templates under `evals/` to non-template YAML or JSON files, one paired `scenario_id` per case. Use a non-sensitive `category` code, configured `customer_unique_id` / `as_of_timestamp`, `customer_question`, optional `follow_ups`, and explicit `reviewed` boolean. Context fields are authoring notes only. Expected outcomes require final `visible_facts` (literal phrases), `expected_tools` (exact executed retrieval names), `expected_sources` (exact IDs or `[]`), `clarification_required`, `escalation_required` and `forbidden_disclosures`. Set `forbidden_sources` and `future_disclosures` for negative checks across all turns. Never place expected answers in runtime tables.
+
+`uv run python scripts/evaluate_retail.py` validates pairs offline. Add `--live` to run reviewed cases against the restricted runtime without writes. Open `data/processed/evaluation.html` or use `evaluation.json` in the same ignored directory. Metrics include per-check denominators, category counts, failures and per-turn median/nearest-rank P95. Empty negative checks are not scored. Citation checks measure source membership, not entailment. Literal phrase checks require independent semantic review. Confirmation, duplicate handling and database access are tested separately; no business KPI or production accuracy follows from this report.
 
 ## Layout
 
@@ -186,9 +205,9 @@ Not created yet, because candidate business content is still pending:
 ## Current limitations
 
 - Cursor MCP is still `ACCOUNTADMIN` until a restricted PAT is created by the candidate.
-- Duplicate escalation prevention is select-then-insert, so a concurrent race remains possible.
+- Retail duplicate prevention depends on an enforced hybrid-table unique key. Local concurrency tests mock the store; live migration, grants and races require independent verification.
 - The candidate gold-set evaluation file is not authored yet.
 - Support history and approved policy text are still pending candidate-authored content.
-- Escalation writes and the evaluation dashboard remain later milestones.
+- No real queue, close workflow, refund, payment mutation or cancellation is implemented. Receipts are scoped to the replay that created them. A duplicate at another replay is not returned or recreated.
 - Retail Search is created only after approved public documents are loaded.
 - Salesforce, Agentforce, Agent Script, Service Cloud, and Data 360 remain proposed production options.

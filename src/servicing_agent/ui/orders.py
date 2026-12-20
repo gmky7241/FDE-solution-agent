@@ -21,7 +21,7 @@ ORDINAL_WORDS = {
 }
 ORDINAL_RE = re.compile(
     r"\b(?:the\s+)?(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|"
-    r"order\s+[1-5]|number\s+[1-5])(?:\s+one)?\b",
+    r"order\s+\d{1,2}|number\s+\d{1,2})(?:\s+one)?\b",
     re.IGNORECASE,
 )
 
@@ -84,7 +84,7 @@ def mentioned_ordinal(prompt: str) -> int | None:
     token = match.group(1).lower()
     if token in ORDINAL_WORDS:
         return ORDINAL_WORDS[token]
-    digits = re.search(r"[1-5]", token)
+    digits = re.search(r"\d+", token)
     return int(digits.group(0)) if digits else None
 
 
@@ -100,7 +100,8 @@ def resolve_short_ref(prompt: str, displayed_order_ids: list[str]) -> str | None
     hits = [
         order_id
         for order_id in displayed_order_ids
-        if short_order_ref(order_id) and short_order_ref(order_id) in text
+        if short_order_ref(order_id)
+        and re.search(rf"\b{re.escape(short_order_ref(order_id))}\b", text)
     ]
     if len(hits) == 1:
         return hits[0]
@@ -146,7 +147,11 @@ def order_table_rows(
                 "choice": str(index),
                 "reference": short_order_ref(order_id),
                 "purchased": format_purchase_date(order.get("order_purchase_timestamp")),
-                "category": categories.get(order_id) or "Not retrieved",
+                "category": (categories.get(order_id) or "Not retrieved")
+                .replace("_", " ")
+                .replace("costruction tools tools", "construction tools")
+                .replace("sports leisure", "sports & leisure")
+                .capitalize(),
                 "amount": format_amount(order.get("item_total"), order.get("freight_total")),
                 "progress": customer_progress_text(order),
             }

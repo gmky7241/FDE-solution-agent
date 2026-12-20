@@ -39,9 +39,15 @@ def evidence_ids(evidence: dict[str, Any]) -> list[str]:
     order = evidence.get("order") or {}
     if order.get("order_id"):
         ids.append(order["order_id"])
-    for item in evidence.get("interactions") or []:
-        if item.get("record_id"):
-            ids.append(item["record_id"])
+    for field, key in (
+        ("interactions", "record_id"),
+        ("ticket_events", "event_id"),
+        ("reviews", "review_id"),
+        ("items", "product_id"),
+    ):
+        records = evidence.get(field)
+        if isinstance(records, list):
+            ids.extend(row[key] for row in records if row.get(key))
     policy = evidence.get("policy") or {}
     if policy.get("source_id"):
         ids.append(policy["source_id"])
@@ -67,7 +73,7 @@ def turn_result(
         action=cast(Literal["answer", "clarify", "escalate", "refuse"], action),
         trace=trace,
         latency_ms=int((time.perf_counter() - started) * 1000),
-        source_ids=source_ids or evidence_ids(evidence or {}),
+        source_ids=source_ids if source_ids is not None else evidence_ids(evidence or {}),
         receipt=parsed_receipt,
     )
     payload = result.model_dump()

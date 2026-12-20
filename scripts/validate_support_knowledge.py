@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 
 import yaml
@@ -13,6 +14,7 @@ from support_knowledge import (
     load_knowledge_documents,
     load_support_fixtures,
     pending_business_content,
+    validate_customer_b,
     validate_expected_outcomes,
     validate_journey_completeness,
     validate_knowledge_documents,
@@ -21,6 +23,9 @@ from support_knowledge import (
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--require-b", action="store_true", help="Require the complete B journey")
+    args = parser.parse_args()
     failures: list[str] = []
     fixtures = None
     documents = []
@@ -33,6 +38,7 @@ def main() -> None:
             validate_support_fixtures(fixtures)
             + (validate_journey_completeness(fixtures) if fixtures.tickets else [])
             + validate_knowledge_documents(documents)
+            + (validate_customer_b(fixtures, documents) if args.require_b else [])
             + validate_expected_outcomes(outcomes)
         )
     except (

@@ -104,13 +104,21 @@ def _run_app(order_counts: dict[str, int] | None = None):
     def fake_orders(_conn, session):
         return orders[session.customer_unique_id]
 
-    def fake_turn(_conn, session, prompt, history=None, displayed_order_ids=None, order_limit=5):
+    def fake_turn(
+        _conn, session, prompt, history=None, displayed_order_ids=None, order_limit=5, context=None
+    ):
         answer = f"Checked {session.customer_unique_id[-4:]} for: {prompt}"
         if "ffffffffffffffffffffffffffffffff" in prompt:
             answer = "I could not find that order for the selected customer."
         return {
             "answer": answer,
-            "action": "clarify" if "could not find" in answer else "answer",
+            "action": "escalate"
+            if prompt == "human"
+            else "clarify"
+            if "could not find" in answer
+            else "answer",
+            "context": {"scope": (session.customer_unique_id, session.as_of.isoformat())},
+            "reason": "human_requested" if prompt == "human" else None,
             "trace": [],
             "latency_ms": 12,
             "source_ids": displayed_order_ids or [],
@@ -152,10 +160,10 @@ def test_retail_app_switches_customer_and_clears_chat():
         assert at.selectbox(key="customer_selector").value == "A"
         at.chat_input[0].set_value("What orders have I placed?").run()
         assert not at.exception
-        assert any("What orders have I placed?" in str(item.value) for item in at.markdown)
+        assert any("What orders have I placed?" in str(item.value) for item in at.text)
         at.selectbox(key="customer_selector").select("B").run()
         assert not at.exception
-        markdown = " ".join(str(item.value) for item in at.markdown)
+        markdown = " ".join(str(item.value) for item in at.text)
         assert "What orders have I placed?" not in markdown
         assert at.caption[-1].value.startswith("Customer B") or any(
             "Customer B" in str(item.value) for item in at.caption
@@ -168,16 +176,16 @@ def test_retail_app_replay_switch_and_order_selection():
         at = AppTest.from_file(str(APP_PATH), default_timeout=10).run()
         at.selectbox(key="customer_selector").select("B").run()
         at.chat_input[0].set_value("Where is my order?").run()
-        assert any("Where is my order?" in str(item.value) for item in at.markdown)
+        assert any("Where is my order?" in str(item.value) for item in at.text)
         at.selectbox(key="replay_selector").select("2018-04-18 00:00:00").run()
-        markdown = " ".join(str(item.value) for item in at.markdown)
+        markdown = " ".join(str(item.value) for item in at.text)
         assert "Where is my order?" not in markdown
         at.selectbox(key="order_selector").select(
             at.selectbox(key="order_selector").options[1]
         ).run()
         at.button(key="ask_selected_order").click().run()
         assert not at.exception
-        markdown = " ".join(str(item.value) for item in at.markdown)
+        markdown = " ".join(str(item.value) for item in at.text)
         assert "371616" in markdown
         assert at.chat_input
 
@@ -194,7 +202,7 @@ def test_retail_app_pages_orders_and_keeps_multi_turn_history():
         at.chat_input[0].set_value("What orders have I placed?").run()
         at.chat_input[0].set_value("Where is the second one?").run()
         assert not at.exception
-        markdown = " ".join(str(item.value) for item in at.markdown)
+        markdown = " ".join(str(item.value) for item in at.text)
         assert "What orders have I placed?" in markdown
         assert "Where is the second one?" in markdown
 
@@ -205,9 +213,43 @@ def test_retail_app_reports_unavailable_order_and_isolates_customers():
         at = AppTest.from_file(str(APP_PATH), default_timeout=10).run()
         at.chat_input[0].set_value("Where is order ffffffffffffffffffffffffffffffff?").run()
         assert not at.exception
-        markdown = " ".join(str(item.value) for item in at.markdown)
+        markdown = " ".join(str(item.value) for item in at.text)
         assert "could not find that order" in markdown
         at.selectbox(key="customer_selector").select("B").run()
-        markdown = " ".join(str(item.value) for item in at.markdown)
+        markdown = " ".join(str(item.value) for item in at.text)
         assert "could not find that order" not in markdown
         assert "ffffffffffffffffffffffffffffffff" not in markdown
+
+
+def test_confirmation_decline_retry_and_scoped_reset(monkeypatch):
+    monkeypatch.setenv("RETAIL_HANDOFF_ENABLED", "1")
+    patches = _run_app()
+    with (
+        patches[0],
+        patches[1],
+        patches[2],
+        patches[3],
+        patch("servicing_agent.tools.escalation_retail.confirm") as submit,
+    ):
+        at = AppTest.from_file(str(APP_PATH), default_timeout=10).run()
+        at.chat_input[0].set_value("human").run()
+        token = at.session_state["offer"].token
+        at.button(key="decline_" + token).click().run()
+        submit.assert_not_called()
+        assert not at.session_state["offer"]
+        at.chat_input[0].set_value("human").run()
+        at.selectbox(key="customer_selector").select("B").run()
+        assert not at.session_state["offer"] and not at.session_state["context"]
+        at.chat_input[0].set_value("human").run()
+        token = at.session_state["offer"].token
+        submit.return_value = None
+        at.button(key="confirm_" + token).click().run()
+        assert any("Could not verify" in t.value for t in at.text)
+        submit.return_value = dict.fromkeys(
+            ("status", "escalation_id", "timestamp", "reason", "summary", "next_step"), "fixture"
+        )
+        at.button(key="confirm_" + token).click().run()
+        assert not at.exception and not at.session_state["offer"]
+        assert any("Simulated handoff" in t.value for t in at.text)
+        at.selectbox(key="replay_selector").select("2018-04-18 00:00:00").run()
+        assert not at.session_state["messages"] and not at.session_state["diagnostics"]

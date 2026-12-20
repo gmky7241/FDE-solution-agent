@@ -11,6 +11,7 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from servicing_agent.config import RETAIL_DEMO_CUSTOMERS
 from servicing_agent.models.support import (
     CaseNoteFixture,
     KnowledgeDocument,
@@ -58,13 +59,17 @@ class ExpectedOutcome(BaseModel):
     clarification_required: bool | None = None
     escalation_required: bool | None = None
     expected_sources: list[str] | str | None = None
+    expected_tools: list[str] | None = None
+    forbidden_sources: list[str] | None = None
+    future_disclosures: list[str] | None = None
 
 
 def _read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def load_support_fixtures(directory: Path = SYNTHETIC_DIR) -> SupportFixtureSet:
+def load_support_fixtures(directory: Path | None = None) -> SupportFixtureSet:
+    directory = directory or SYNTHETIC_DIR
     return SupportFixtureSet(
         tickets=TICKETS_ADAPTER.validate_python(_read_json(directory / "tickets.json")),
         ticket_events=EVENTS_ADAPTER.validate_python(_read_json(directory / "ticket_events.json")),
@@ -104,7 +109,8 @@ def parse_knowledge_markdown(path: Path) -> dict[str, Any] | None:
     return fields
 
 
-def load_knowledge_documents(directory: Path = KNOWLEDGE_DIR) -> list[KnowledgeDocument]:
+def load_knowledge_documents(directory: Path | None = None) -> list[KnowledgeDocument]:
+    directory = directory or KNOWLEDGE_DIR
     documents: list[KnowledgeDocument] = []
     for path in sorted(directory.rglob("*.md")):
         parsed = parse_knowledge_markdown(path)
@@ -126,6 +132,11 @@ def _duplicate_ids(values: list[str], label: str) -> list[str]:
 
 def validate_support_fixtures(fixtures: SupportFixtureSet) -> list[str]:
     failures: list[str] = []
+    for group, records in fixtures.model_dump().items():
+        for index, record in enumerate(records):
+            for field, value in record.items():
+                if isinstance(value, str) and not value.strip():
+                    failures.append(f"{group}[{index}].{field} is blank")
     failures.extend(_duplicate_ids([ticket.ticket_id for ticket in fixtures.tickets], "ticket_id"))
     failures.extend(
         _duplicate_ids([event.event_id for event in fixtures.ticket_events], "event_id")
@@ -226,7 +237,8 @@ def _nonempty(value: object) -> bool:
     return True
 
 
-def load_expected_outcomes(directory: Path = OUTCOME_DIR) -> list[ExpectedOutcome]:
+def load_expected_outcomes(directory: Path | None = None) -> list[ExpectedOutcome]:
+    directory = directory or OUTCOME_DIR
     outcomes: list[ExpectedOutcome] = []
     if not directory.exists():
         return outcomes
@@ -248,7 +260,7 @@ def outcome_is_complete(outcome: ExpectedOutcome) -> bool:
     return (
         _nonempty(outcome.scenario_id)
         and _nonempty(outcome.visible_facts)
-        and _nonempty(outcome.expected_sources)
+        and (outcome.expected_sources == [] or _nonempty(outcome.expected_sources))
         and outcome.clarification_required is not None
         and outcome.escalation_required is not None
         and outcome.forbidden_disclosures is not None
@@ -271,7 +283,7 @@ def validate_expected_outcomes(outcomes: list[ExpectedOutcome]) -> list[str]:
             failures.append(f"{label} is missing clarification_required")
         if outcome.escalation_required is None:
             failures.append(f"{label} is missing escalation_required")
-        if not _nonempty(outcome.expected_sources):
+        if outcome.expected_sources != [] and not _nonempty(outcome.expected_sources):
             failures.append(f"{label} is missing expected_sources")
     return failures
 
@@ -288,6 +300,52 @@ def validate_journey_completeness(fixtures: SupportFixtureSet) -> list[str]:
     return failures
 
 
+def validate_customer_b(
+    fixtures: SupportFixtureSet, documents: list[KnowledgeDocument]
+) -> list[str]:
+    """Release preflight, stricter than the incremental loader; no invented policy IDs."""
+    from datetime import datetime
+
+    customer = next(c for c in RETAIL_DEMO_CUSTOMERS if c["key"] == "B")
+    clock = datetime.fromisoformat(customer["as_of_options"][0])
+    failures = []
+    tickets = [
+        t
+        for t in fixtures.tickets
+        if t.customer_unique_id == customer["customer_unique_id"]
+        and t.order_id == "a3ba21f961c9d61f7502766974371616"
+        and t.opened_at <= clock
+    ]
+    if not tickets:
+        failures.append("B: missing linked ticket visible at first replay")
+    for ticket in tickets:
+        key = ticket.ticket_id
+        if not any(e.ticket_id == key and e.occurred_at <= clock for e in fixtures.ticket_events):
+            failures.append(f"{key}: missing visible event")
+        if not any(
+            t.ticket_id == key and t.visibility == "CUSTOMER" and t.interaction_ts <= clock
+            for t in fixtures.transcripts
+        ):
+            failures.append(f"{key}: missing customer transcript at first replay")
+        for visibility in ("CUSTOMER", "INTERNAL"):
+            if not any(
+                n.ticket_id == key and n.visibility == visibility and n.note_ts <= clock
+                for n in fixtures.case_notes
+            ):
+                failures.append(f"{key}: missing {visibility} note at first replay")
+    delivery = parse_knowledge_markdown(KNOWLEDGE_DIR / "policies" / "delivery.md")
+    for label in customer["as_of_options"]:
+        day = datetime.fromisoformat(label).date()
+        if not delivery or not any(
+            doc.doc_type == "POLICY"
+            and doc.policy_id == delivery.get("policy_id")
+            and doc.effective_from <= day <= (doc.effective_to or date.max)
+            for doc in documents
+        ):
+            failures.append(f"B: missing effective delivery policy for {day}")
+    return failures
+
+
 def pending_business_content() -> dict[str, bool]:
     fixtures = load_support_fixtures()
     documents = load_knowledge_documents()
@@ -295,9 +353,8 @@ def pending_business_content() -> dict[str, bool]:
     return {
         "support_fixtures_pending": not fixtures.tickets,
         "knowledge_documents_pending": not documents,
-        "evaluation_expectations_pending": not any(
-            outcome_is_complete(outcome) for outcome in outcomes
-        ),
+        "evaluation_expectations_pending": not outcomes
+        or not all(outcome_is_complete(outcome) for outcome in outcomes),
     }
 
 

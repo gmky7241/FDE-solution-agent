@@ -64,7 +64,7 @@ def retail_needs_reconciliation(prompt: str) -> bool:
 def validate_source_ids(claimed: list[str], allowed: list[str]) -> list[str]:
     allowed_set = set(allowed)
     valid = [item for item in claimed if item in allowed_set]
-    return valid or list(allowed)
+    return list(dict.fromkeys(valid))
 
 
 RETAIL_HUMAN_PATTERNS = (
@@ -95,6 +95,20 @@ def retail_wants_human(prompt: str) -> bool:
 
 
 def retail_is_high_risk(prompt: str) -> bool:
+    if re.search(
+        r"\b(?:change|update|edit|modify|make|process)\b.*\b(?:card|payment|address|bank|account)\b",
+        prompt,
+        re.IGNORECASE,
+    ):
+        return True
+    if re.search(
+        r"\b(?:polic(?:y|ies)|rules?|eligibility|eligible|guidelines?)\b", prompt, re.IGNORECASE
+    ) and not re.search(
+        r"\b(?:please|issue|process|submit|initiate|password|ssn)\b|\b(?:refund|cancel)\s+(?:my|this|it|the|me)\b",
+        prompt,
+        re.IGNORECASE,
+    ):
+        return False
     return any(re.search(pattern, prompt, re.IGNORECASE) for pattern in RETAIL_HIGH_RISK_PATTERNS)
 
 
