@@ -1,9 +1,9 @@
 """Bounded retail servicing agent.
 
 Cortex AI_COMPLETE selects tools and writes the grounded reply.
-Python owns session identity, as-of time, tool execution, clarification,
-source citation checks, and the handoff gate. Escalation writes stay in
-the later controlled-escalation milestone.
+Python owns session identity, as-of time, observation-driven tool execution,
+clarification, source citation checks, and the handoff gate. Escalation writes
+stay in the later controlled-escalation milestone.
 """
 
 from __future__ import annotations
@@ -12,11 +12,11 @@ import time
 from typing import Any
 
 from servicing_agent.agent.guardrails import (
-    is_high_risk,
     mentioned_order_ids,
+    retail_is_high_risk,
     retail_needs_reconciliation,
+    retail_wants_human,
     validate_source_ids,
-    wants_human,
 )
 from servicing_agent.agent.prompts import retail_answer_prompt, retail_routing_prompt
 from servicing_agent.agent.state import evidence_ids, trace_step, turn_result
@@ -50,6 +50,35 @@ from servicing_agent.tools.support import (
     list_tickets,
 )
 
+DISCOVERY_TOOLS = (
+    "get_customer_profile",
+    "list_customer_orders",
+    "list_tickets",
+    "search_retail_guidance",
+)
+ORDER_DEPENDENT_TOOLS = {
+    "get_order_details",
+    "get_order_items",
+    "get_payment_summary",
+    "get_order_reviews",
+}
+PURCHASE_HISTORY_PHRASES = (
+    "what orders",
+    "which orders",
+    "my orders",
+    "orders have i",
+    "previous purchases",
+    "purchase history",
+    "list my purchases",
+    "show my purchases",
+    "orders have i placed",
+)
+TICKET_DEPENDENT_TOOLS = {
+    "get_ticket",
+    "get_ticket_events",
+    "get_interactions",
+}
+
 
 def run_retail_turn(
     conn: Any,
@@ -70,26 +99,27 @@ def run_retail_turn(
         tools = _fallback_tools(prompt)
     tools = _ensure_required_tools(prompt, tools)
 
-    order_ids = mentioned_order_ids(prompt)
-    order_id = _clean_id(route.get("order_id")) or (order_ids[0] if len(order_ids) == 1 else None)
+    explicit_orders = mentioned_order_ids(prompt)
+    if len(explicit_orders) == 1:
+        order_id = explicit_orders[0]
+    elif len(explicit_orders) > 1:
+        order_id = None
+    else:
+        order_id = _clean_id(route.get("order_id"))
     ticket_id = _clean_id(route.get("ticket_id"))
     policy_id = _clean_id(route.get("policy_id"))
     search_query = route.get("search_query") or prompt
-    evidence = _run_tools(conn, session, tools, order_id, ticket_id, policy_id, search_query, trace)
+    evidence, order_id, ticket_id = _run_tools(
+        conn, session, tools, order_id, ticket_id, policy_id, search_query, trace
+    )
 
     orders = evidence.get("orders") or []
     tickets = evidence.get("tickets") or []
-    if not order_id and len(orders) == 1:
-        order_id = orders[0]["order_id"]
-        evidence["order"] = orders[0]
-    if not ticket_id and len(tickets) == 1:
-        ticket_id = tickets[0]["ticket_id"]
-        evidence["ticket"] = tickets[0]
-
     if _needs_order_clarification(prompt, order_id, orders):
         question = (
             "Which order should I check: " + ", ".join(order["order_id"] for order in orders) + "?"
         )
+        trace.append(trace_step("clarification", "clarification_required", {"kind": "order"}))
         return turn_result(question, "clarify", trace, started, evidence)
     if _needs_ticket_clarification(prompt, ticket_id, tickets):
         question = (
@@ -97,6 +127,7 @@ def run_retail_turn(
             + ", ".join(ticket["ticket_id"] for ticket in tickets)
             + "?"
         )
+        trace.append(trace_step("clarification", "clarification_required", {"kind": "ticket"}))
         return turn_result(question, "clarify", trace, started, evidence)
 
     if order_id and _unavailable(evidence.get("order")):
@@ -116,7 +147,7 @@ def run_retail_turn(
             evidence,
         )
 
-    if wants_human(prompt) or is_high_risk(prompt):
+    if retail_wants_human(prompt) or retail_is_high_risk(prompt):
         trace.append(trace_step("escalation_gate", "pending", {"reason": "handoff_required"}))
         return turn_result(
             "This request needs a person to review it. A handoff record is not created yet.",
@@ -130,6 +161,7 @@ def run_retail_turn(
         return turn_result(route["clarifying_question"], "clarify", trace, started, evidence)
 
     answer, source_ids = _answer(conn, prompt, evidence, history, trace)
+    answer = _append_limitations(prompt, evidence, answer)
     return turn_result(answer, "answer", trace, started, evidence, source_ids=source_ids)
 
 
@@ -154,7 +186,11 @@ def _route(
             )
         )
         trace.append(
-            trace_step("ai_complete_route", "ok", {"intent": parsed.intent, "tools": parsed.tools})
+            trace_step(
+                "ai_complete_route",
+                "success",
+                {"intent": parsed.intent, "tools": parsed.tools},
+            )
         )
         return parsed.model_dump()
     except Exception as exc:  # noqa: BLE001
@@ -180,38 +216,146 @@ def _run_tools(
     policy_id: str | None,
     search_query: str,
     trace: list[dict[str, Any]],
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], str | None, str | None]:
     evidence: dict[str, Any] = {
         "session": {
             "customer_unique_id": session.customer_unique_id,
             "as_of": session.as_of.isoformat(sep=" "),
         }
     }
+    planned = _observation_plan(tools, order_id, ticket_id)
     calls = 0
-    for tool in tools:
+    discovery = [tool for tool in planned if tool in DISCOVERY_TOOLS]
+    dependents = [tool for tool in planned if tool not in DISCOVERY_TOOLS]
+
+    for tool in discovery:
         if calls >= RETAIL_MAX_TOOL_CALLS:
-            break
-        started = time.perf_counter()
-        try:
-            _execute_tool(
-                conn, session, tool, order_id, ticket_id, policy_id, search_query, evidence
-            )
+            trace.append(trace_step(tool, "skipped_budget", {"reason": "tool_budget"}))
+            continue
+        outcome = _execute_one(
+            conn, session, tool, order_id, ticket_id, policy_id, search_query, evidence, trace
+        )
+        if outcome != "skipped_missing_input":
             calls += 1
-            trace.append(
-                trace_step(tool, "ok", {"ms": int((time.perf_counter() - started) * 1000)})
-            )
-        except Exception as exc:  # noqa: BLE001
+
+    order_id, ticket_id = _propagate_discovered_ids(evidence, order_id, ticket_id)
+    needs_order_choice = not order_id and len(evidence.get("orders") or []) > 1
+    needs_ticket_choice = not ticket_id and len(evidence.get("tickets") or []) > 1
+
+    for tool in dependents:
+        if tool in ORDER_DEPENDENT_TOOLS and needs_order_choice:
+            trace.append(trace_step(tool, "clarification_required", {"missing": "order_id"}))
+            continue
+        if tool in TICKET_DEPENDENT_TOOLS and needs_ticket_choice:
+            trace.append(trace_step(tool, "clarification_required", {"missing": "ticket_id"}))
+            continue
+        if calls >= RETAIL_MAX_TOOL_CALLS:
+            trace.append(trace_step(tool, "skipped_budget", {"reason": "tool_budget"}))
+            continue
+        outcome = _execute_one(
+            conn, session, tool, order_id, ticket_id, policy_id, search_query, evidence, trace
+        )
+        if outcome != "skipped_missing_input":
             calls += 1
-            trace.append(trace_step(tool, "error", {"error": type(exc).__name__}))
-            evidence.setdefault("tool_errors", []).append(tool)
+
     if "profile" not in evidence:
-        try:
-            evidence["profile"] = _dump(get_customer_profile(conn, session))
-            trace.append(trace_step("get_customer_profile", "ok", {"forced": True}))
-        except Exception as exc:  # noqa: BLE001
-            trace.append(trace_step("get_customer_profile", "error", {"error": type(exc).__name__}))
+        if calls >= RETAIL_MAX_TOOL_CALLS:
+            trace.append(
+                trace_step(
+                    "get_customer_profile",
+                    "skipped_budget",
+                    {"reason": "tool_budget"},
+                )
+            )
             evidence["profile"] = None
-    return evidence
+        else:
+            outcome = _execute_one(
+                conn,
+                session,
+                "get_customer_profile",
+                order_id,
+                ticket_id,
+                policy_id,
+                search_query,
+                evidence,
+                trace,
+            )
+            if outcome != "skipped_missing_input":
+                calls += 1
+    evidence["tool_calls"] = calls
+    return evidence, order_id, ticket_id
+
+
+def _observation_plan(tools: list[str], order_id: str | None, ticket_id: str | None) -> list[str]:
+    planned = list(tools)
+    if (
+        any(tool in ORDER_DEPENDENT_TOOLS for tool in planned)
+        and not order_id
+        and "list_customer_orders" not in planned
+    ):
+        planned.append("list_customer_orders")
+    if (
+        any(tool in TICKET_DEPENDENT_TOOLS for tool in planned)
+        and not ticket_id
+        and "list_tickets" not in planned
+    ):
+        planned.append("list_tickets")
+    return planned
+
+
+def _propagate_discovered_ids(
+    evidence: dict[str, Any], order_id: str | None, ticket_id: str | None
+) -> tuple[str | None, str | None]:
+    orders = evidence.get("orders") or []
+    tickets = evidence.get("tickets") or []
+    if not order_id and len(orders) == 1:
+        order_id = orders[0]["order_id"]
+        evidence["order"] = orders[0]
+    if order_id and tickets:
+        tickets = [ticket for ticket in tickets if ticket.get("order_id") == order_id]
+        evidence["tickets"] = tickets
+    if not ticket_id and len(tickets) == 1:
+        ticket_id = tickets[0]["ticket_id"]
+        evidence["ticket"] = tickets[0]
+    if ticket_id and not order_id:
+        ticket = evidence.get("ticket") or {}
+        if ticket.get("order_id"):
+            order_id = ticket["order_id"]
+    return order_id, ticket_id
+
+
+def _execute_one(
+    conn: Any,
+    session: RetailSession,
+    tool: str,
+    order_id: str | None,
+    ticket_id: str | None,
+    policy_id: str | None,
+    search_query: str,
+    evidence: dict[str, Any],
+    trace: list[dict[str, Any]],
+) -> str:
+    started = time.perf_counter()
+    try:
+        outcome = _execute_tool(
+            conn, session, tool, order_id, ticket_id, policy_id, search_query, evidence
+        )
+    except Exception as exc:  # noqa: BLE001
+        outcome = "error"
+        trace.append(
+            trace_step(
+                tool,
+                outcome,
+                {
+                    "error": type(exc).__name__,
+                    "ms": int((time.perf_counter() - started) * 1000),
+                },
+            )
+        )
+        evidence.setdefault("tool_errors", []).append(tool)
+        return outcome
+    trace.append(trace_step(tool, outcome, {"ms": int((time.perf_counter() - started) * 1000)}))
+    return outcome
 
 
 def _execute_tool(
@@ -223,39 +367,80 @@ def _execute_tool(
     policy_id: str | None,
     search_query: str,
     evidence: dict[str, Any],
-) -> None:
+) -> str:
     if tool == "get_customer_profile":
-        evidence["profile"] = _dump(get_customer_profile(conn, session))
-    elif tool == "list_customer_orders":
+        profile = get_customer_profile(conn, session)
+        evidence["profile"] = _dump(profile)
+        return "unavailable" if isinstance(profile, UnavailableRecord) else "success"
+    if tool == "list_customer_orders":
         evidence["orders"] = [_dump(item) for item in list_customer_orders(conn, session)]
-    elif tool == "get_order_details" and order_id:
-        evidence["order"] = _dump(get_order_details(conn, session, order_id))
-    elif tool == "get_order_items" and order_id:
-        evidence["items"] = _dump_list(get_order_items(conn, session, order_id))
-    elif tool == "get_payment_summary" and order_id:
-        evidence["payments"] = _dump(get_payment_summary(conn, session, order_id))
-    elif tool == "get_order_reviews":
-        evidence["reviews"] = _dump_list(get_order_reviews(conn, session, order_id))
-    elif tool == "list_tickets":
+        return "success"
+    if tool == "get_order_details":
+        if not order_id:
+            return "skipped_missing_input"
+        order = get_order_details(conn, session, order_id)
+        evidence["order"] = _dump(order)
+        return "unavailable" if isinstance(order, UnavailableRecord) else "success"
+    if tool == "get_order_items":
+        if not order_id:
+            return "skipped_missing_input"
+        items = get_order_items(conn, session, order_id)
+        evidence["items"] = _dump_list(items)
+        return "unavailable" if isinstance(items, UnavailableRecord) else "success"
+    if tool == "get_payment_summary":
+        if not order_id:
+            return "skipped_missing_input"
+        payments = get_payment_summary(conn, session, order_id)
+        evidence["payments"] = _dump(payments)
+        return "unavailable" if isinstance(payments, UnavailableRecord) else "success"
+    if tool == "get_order_reviews":
+        if not order_id:
+            return "skipped_missing_input"
+        reviews = get_order_reviews(conn, session, order_id)
+        evidence["reviews"] = _dump_list(reviews)
+        return "unavailable" if isinstance(reviews, UnavailableRecord) else "success"
+    if tool == "list_tickets":
         evidence["tickets"] = [_dump(item) for item in list_tickets(conn, session, order_id)]
-    elif tool == "get_ticket":
-        if ticket_id:
-            evidence["ticket"] = _dump(get_ticket(conn, session, ticket_id))
-        else:
-            evidence["tickets"] = [_dump(item) for item in list_tickets(conn, session, order_id)]
-    elif tool == "get_ticket_events" and ticket_id:
-        evidence["ticket_events"] = _dump_list(get_ticket_events(conn, session, ticket_id))
-    elif tool == "get_interactions" and ticket_id:
-        evidence["interactions"] = _dump_list(get_interactions(conn, session, ticket_id))
-    elif tool == "search_retail_guidance":
-        documents = search_retail_guidance(conn, session, search_query)
+        return "success"
+    if tool == "get_ticket":
+        if not ticket_id:
+            return "skipped_missing_input"
+        ticket = get_ticket(conn, session, ticket_id)
+        evidence["ticket"] = _dump(ticket)
+        return "unavailable" if isinstance(ticket, UnavailableRecord) else "success"
+    if tool == "get_ticket_events":
+        if not ticket_id:
+            return "skipped_missing_input"
+        events = get_ticket_events(conn, session, ticket_id)
+        evidence["ticket_events"] = _dump_list(events)
+        return "unavailable" if isinstance(events, UnavailableRecord) else "success"
+    if tool == "get_interactions":
+        if not ticket_id:
+            return "skipped_missing_input"
+        interactions = get_interactions(conn, session, ticket_id)
+        evidence["interactions"] = _dump_list(interactions)
+        return "unavailable" if isinstance(interactions, UnavailableRecord) else "success"
+    if tool == "search_retail_guidance":
+        try:
+            documents = search_retail_guidance(conn, session, search_query)
+        except Exception as exc:  # noqa: BLE001
+            evidence["policies"] = []
+            evidence.setdefault("tool_errors", []).append(tool)
+            evidence["search_error"] = type(exc).__name__
+            return "unavailable"
         evidence["policies"] = [_dump(item) for item in documents]
         evidence["citations"] = [_dump(customer_citation(item)) for item in documents]
-    elif tool == "get_applicable_policy" and policy_id:
+        return "success" if documents else "unavailable"
+    if tool == "get_applicable_policy":
+        if not policy_id:
+            return "skipped_missing_input"
         policy = get_applicable_policy(conn, session, policy_id)
         evidence["policy"] = _dump(policy)
         if isinstance(policy, KnowledgeDocument):
             evidence.setdefault("citations", []).append(_dump(customer_citation(policy)))
+            return "success"
+        return "unavailable"
+    return "skipped_missing_input"
 
 
 def _answer(
@@ -282,13 +467,14 @@ def _answer(
         "policy": evidence.get("policy"),
         "citations": evidence.get("citations"),
         "tool_errors": evidence.get("tool_errors", []),
+        "limitations": _limitation_notes(prompt, evidence),
     }
     try:
         parsed = AnswerPayload.model_validate(
             complete_json(conn, retail_answer_prompt(prompt, safe_evidence, history), ANSWER_SCHEMA)
         )
         source_ids = validate_source_ids(parsed.source_ids, allowed)
-        trace.append(trace_step("ai_complete_answer", "ok", {"source_ids": source_ids}))
+        trace.append(trace_step("ai_complete_answer", "success", {"source_ids": source_ids}))
         return parsed.answer or _fallback_answer(evidence), source_ids
     except Exception as exc:  # noqa: BLE001
         trace.append(trace_step("ai_complete_answer", "error", {"error": type(exc).__name__}))
@@ -299,18 +485,26 @@ def _ensure_required_tools(prompt: str, tools: list[str]) -> list[str]:
     ordered: list[str] = []
     required = ["get_customer_profile"]
     text = prompt.lower()
-    if any(word in text for word in ("order", "deliver", "purchase", "payment")):
+    if any(word in text for word in ("order", "deliver", "purchase", "payment", "item", "review")):
         required.append("list_customer_orders")
-    if any(word in text for word in ("ticket", "support request", "case")):
+    if any(word in text for word in ("deliver", "where is", "overdue", "status", "evidence")):
+        required.append("get_order_details")
+    if any(word in text for word in ("item", "items", "product")):
+        required.append("get_order_items")
+    if any(word in text for word in ("paid", "payment")):
+        required.append("get_payment_summary")
+    if "review" in text:
+        required.append("get_order_reviews")
+    if any(word in text for word in ("ticket", "support request", "representative", "told me")):
         required.extend(["list_tickets", "get_ticket"])
-    if retail_needs_reconciliation(prompt):
+    if retail_needs_reconciliation(prompt) or "representative" in text or "told me" in text:
         required.extend(["list_tickets", "get_interactions", "search_retail_guidance"])
     if any(word in text for word in ("policy", "return", "refund", "guidance")):
         required.append("search_retail_guidance")
     for tool in required + tools:
         if tool in RETAIL_ALLOWED_TOOLS and tool not in ordered:
             ordered.append(tool)
-    return ordered[:RETAIL_MAX_TOOL_CALLS]
+    return ordered
 
 
 def _fallback_tools(prompt: str) -> list[str]:
@@ -321,20 +515,59 @@ def _fallback_answer(evidence: dict[str, Any]) -> str:
     profile = evidence.get("profile") or {}
     if not profile or profile.get("available") is False:
         return "I could not load the selected customer at this replay time."
-    return (
+    orders = evidence.get("orders") or []
+    order_ids = [order["order_id"] for order in orders if order.get("order_id")]
+    summary = (
         f"Customer {profile['customer_unique_id']} has "
         f"{profile.get('visible_order_count', 0)} visible orders at the session replay time."
     )
+    if order_ids:
+        return summary + " Visible order IDs: " + ", ".join(order_ids) + "."
+    return summary
+
+
+def _limitation_notes(prompt: str, evidence: dict[str, Any]) -> list[str]:
+    notes: list[str] = []
+    text = prompt.lower()
+    tickets = evidence.get("tickets")
+    interactions = evidence.get("interactions")
+    if any(word in text for word in ("representative", "told me", "support", "ticket", "called")):
+        if "list_tickets" in evidence.get("tool_errors", []):
+            notes.append("Support history could not be retrieved.")
+        elif tickets == [] or interactions in (None, []):
+            notes.append("No visible support conversation is available for this customer.")
+    if any(word in text for word in ("policy", "return", "refund", "guidance")):
+        policy = evidence.get("policy")
+        if "search_retail_guidance" in evidence.get("tool_errors", []) or not (
+            evidence.get("policies") or (policy and not _unavailable(policy))
+        ):
+            notes.append("Approved policy text is not available.")
+    return notes
+
+
+def _append_limitations(prompt: str, evidence: dict[str, Any], answer: str) -> str:
+    notes = _limitation_notes(prompt, evidence)
+    missing = [note for note in notes if note.lower() not in answer.lower()]
+    if not missing:
+        return answer
+    return answer.rstrip() + " " + " ".join(missing)
+
+
+def _asks_for_purchase_history(prompt: str) -> bool:
+    text = prompt.lower()
+    return any(phrase in text for phrase in PURCHASE_HISTORY_PHRASES)
 
 
 def _needs_order_clarification(
     prompt: str, order_id: str | None, orders: list[dict[str, Any]]
 ) -> bool:
+    if _asks_for_purchase_history(prompt):
+        return False
     text = prompt.lower()
     return (
         not order_id
         and len(orders) > 1
-        and any(word in text for word in ("order", "deliver", "payment", "item"))
+        and any(word in text for word in ("order", "deliver", "payment", "item", "review"))
     )
 
 

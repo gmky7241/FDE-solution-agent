@@ -102,6 +102,21 @@ def _patch_runtime(monkeypatch, **overrides: Any) -> None:
         ),
     )
     monkeypatch.setattr(
+        "servicing_agent.agent.retail_orchestrator.get_order_items",
+        overrides.get("items", lambda _conn, _session, _order_id: []),
+    )
+    monkeypatch.setattr(
+        "servicing_agent.agent.retail_orchestrator.get_payment_summary",
+        overrides.get(
+            "payments",
+            lambda _conn, _session, _order_id: UnavailableRecord(record_type="order"),
+        ),
+    )
+    monkeypatch.setattr(
+        "servicing_agent.agent.retail_orchestrator.get_order_reviews",
+        overrides.get("reviews", lambda _conn, _session, _order_id=None: []),
+    )
+    monkeypatch.setattr(
         "servicing_agent.agent.retail_orchestrator.list_tickets",
         overrides.get("tickets", lambda _conn, _session, _order_id=None: []),
     )
@@ -111,6 +126,10 @@ def _patch_runtime(monkeypatch, **overrides: Any) -> None:
             "ticket",
             lambda _conn, _session, _ticket_id: UnavailableRecord(record_type="ticket"),
         ),
+    )
+    monkeypatch.setattr(
+        "servicing_agent.agent.retail_orchestrator.get_ticket_events",
+        overrides.get("events", lambda _conn, _session, _ticket_id: []),
     )
     monkeypatch.setattr(
         "servicing_agent.agent.retail_orchestrator.get_interactions",
@@ -231,6 +250,242 @@ def test_high_risk_request_stops_before_answer_and_does_not_write(monkeypatch):
     assert result["action"] == "escalate"
     assert result["receipt"] is None
     assert writes == []
+
+
+def test_discovered_ticket_is_used_for_later_interaction_retrieval(monkeypatch):
+    seen: list[str] = []
+
+    def fake_interactions(_conn, _session, ticket_id):
+        seen.append(ticket_id)
+        return []
+
+    def fake_complete(_conn, prompt, _schema):
+        if "You route a retail" in prompt:
+            return {
+                "intent": "history",
+                "tools": ["get_interactions"],
+                "order_id": "",
+                "ticket_id": "",
+                "policy_id": "",
+                "search_query": "",
+                "needs_clarification": False,
+                "clarifying_question": "",
+            }
+        return {
+            "answer": "I do not have a support conversation to quote.",
+            "source_ids": [],
+        }
+
+    monkeypatch.setattr("servicing_agent.agent.retail_orchestrator.complete_json", fake_complete)
+    _patch_runtime(
+        monkeypatch,
+        tickets=lambda _conn, _session, _order_id=None: [_ticket("TICKET-B")],
+        ticket=lambda _conn, _session, ticket_id: _ticket(ticket_id),
+        interactions=fake_interactions,
+        search=lambda _conn, _session, _query: [],
+    )
+    result = run_retail_turn(
+        object(), SESSION, "What did the representative tell me about my delayed order?"
+    )
+    assert result["action"] == "answer"
+    assert seen == ["TICKET-B"]
+    outcomes = {step["tool"]: step["outcome"] for step in result["trace"]}
+    assert outcomes["list_tickets"] == "success"
+    assert outcomes["get_interactions"] == "success"
+    assert "No visible support conversation is available" in result["answer"]
+
+
+def test_missing_ticket_id_is_not_recorded_as_success(monkeypatch):
+    def fake_complete(_conn, prompt, _schema):
+        if "You route a retail" in prompt:
+            return {
+                "intent": "history",
+                "tools": ["get_interactions"],
+                "order_id": "",
+                "ticket_id": "",
+                "policy_id": "",
+                "search_query": "",
+                "needs_clarification": False,
+                "clarifying_question": "",
+            }
+        return {"answer": "No support history is visible.", "source_ids": []}
+
+    monkeypatch.setattr("servicing_agent.agent.retail_orchestrator.complete_json", fake_complete)
+    _patch_runtime(monkeypatch, tickets=lambda _conn, _session, _order_id=None: [])
+    result = run_retail_turn(object(), SESSION, "What did support tell me?")
+    outcomes = {step["tool"]: step["outcome"] for step in result["trace"]}
+    assert outcomes["get_interactions"] == "skipped_missing_input"
+    assert "No visible support conversation is available" in result["answer"]
+
+
+def test_explicit_order_id_beats_model_order_id(monkeypatch):
+    seen: list[str] = []
+
+    def fake_order(_conn, _session, order_id):
+        seen.append(order_id)
+        return _order(order_id) if order_id == ORDER_ONE else UnavailableRecord(record_type="order")
+
+    def fake_complete(_conn, prompt, _schema):
+        if "You route a retail" in prompt:
+            return {
+                "intent": "order_status",
+                "tools": ["get_order_details"],
+                "order_id": ORDER_TWO,
+                "ticket_id": "",
+                "policy_id": "",
+                "search_query": "",
+                "needs_clarification": False,
+                "clarifying_question": "",
+            }
+        return {"answer": "The selected order is in transit.", "source_ids": [ORDER_ONE]}
+
+    monkeypatch.setattr("servicing_agent.agent.retail_orchestrator.complete_json", fake_complete)
+    _patch_runtime(monkeypatch, order=fake_order)
+    result = run_retail_turn(object(), SESSION, f"Where is order {ORDER_ONE}?")
+    assert seen == [ORDER_ONE]
+    assert result["action"] == "answer"
+
+
+def test_forced_profile_counts_against_tool_budget(monkeypatch):
+    monkeypatch.setattr(
+        "servicing_agent.agent.retail_orchestrator.RETAIL_MAX_TOOL_CALLS",
+        1,
+    )
+    monkeypatch.setattr(
+        "servicing_agent.agent.retail_orchestrator.complete_json",
+        lambda *_args, **_kwargs: {
+            "intent": "orders",
+            "tools": ["list_customer_orders"],
+            "order_id": "",
+            "ticket_id": "",
+            "policy_id": "",
+            "search_query": "",
+            "needs_clarification": False,
+            "clarifying_question": "",
+        },
+    )
+    _patch_runtime(monkeypatch)
+    result = run_retail_turn(object(), SESSION, "List my purchases.")
+    executed = [
+        step["tool"]
+        for step in result["trace"]
+        if step["outcome"] in {"success", "unavailable", "error"}
+        and step["tool"] not in {"ai_complete_route", "ai_complete_answer"}
+    ]
+    assert executed == ["get_customer_profile"]
+    skipped = [step for step in result["trace"] if step["tool"] == "list_customer_orders"]
+    assert skipped
+    assert skipped[0]["outcome"] == "skipped_budget"
+
+
+def test_purchase_history_does_not_require_order_clarification(monkeypatch):
+    monkeypatch.setattr(
+        "servicing_agent.agent.retail_orchestrator.complete_json",
+        lambda *_args, **_kwargs: {
+            "intent": "orders",
+            "tools": ["list_customer_orders"],
+            "order_id": "",
+            "ticket_id": "",
+            "policy_id": "",
+            "search_query": "",
+            "needs_clarification": False,
+            "clarifying_question": "",
+        },
+    )
+    _patch_runtime(
+        monkeypatch,
+        orders=lambda _conn, _session: [_order(ORDER_ONE), _order(ORDER_TWO)],
+    )
+    result = run_retail_turn(object(), SESSION, "What orders have I placed?")
+    assert result["action"] == "answer"
+    assert ORDER_ONE in result["source_ids"]
+    assert ORDER_TWO in result["source_ids"]
+
+
+def test_historical_payment_question_is_not_escalated(monkeypatch):
+    def fake_complete(_conn, prompt, _schema):
+        if "You route a retail" in prompt:
+            return {
+                "intent": "payment",
+                "tools": ["get_payment_summary"],
+                "order_id": ORDER_ONE,
+                "ticket_id": "",
+                "policy_id": "",
+                "search_query": "",
+                "needs_clarification": False,
+                "clarifying_question": "",
+            }
+        return {"answer": "The order was paid by credit card.", "source_ids": [ORDER_ONE]}
+
+    monkeypatch.setattr("servicing_agent.agent.retail_orchestrator.complete_json", fake_complete)
+    _patch_runtime(monkeypatch)
+    result = run_retail_turn(object(), SESSION, f"How was payment made on order {ORDER_ONE}?")
+    assert result["action"] == "answer"
+    assert result["receipt"] is None
+
+
+def test_missing_policy_is_reported_without_inventing_text(monkeypatch):
+    def fake_complete(_conn, prompt, _schema):
+        if "You route a retail" in prompt:
+            return {
+                "intent": "policy",
+                "tools": ["search_retail_guidance"],
+                "order_id": ORDER_ONE,
+                "ticket_id": "",
+                "policy_id": "",
+                "search_query": "delivery policy",
+                "needs_clarification": False,
+                "clarifying_question": "",
+            }
+        return {"answer": "I can share the order status.", "source_ids": [ORDER_ONE]}
+
+    monkeypatch.setattr("servicing_agent.agent.retail_orchestrator.complete_json", fake_complete)
+    _patch_runtime(monkeypatch, search=lambda _conn, _session, _query: [])
+    result = run_retail_turn(
+        object(), SESSION, f"What delivery policy applies to order {ORDER_ONE}?"
+    )
+    outcomes = {step["tool"]: step["outcome"] for step in result["trace"]}
+    assert outcomes["search_retail_guidance"] == "unavailable"
+    assert "Approved policy text is not available" in result["answer"]
+
+
+def test_route_model_failure_uses_fallback_tools(monkeypatch):
+    def fake_complete(_conn, prompt, _schema):
+        if "You route a retail" in prompt:
+            raise RuntimeError("route failed")
+        return {"answer": "The profile is available.", "source_ids": [CUSTOMER]}
+
+    monkeypatch.setattr("servicing_agent.agent.retail_orchestrator.complete_json", fake_complete)
+    _patch_runtime(monkeypatch)
+    result = run_retail_turn(object(), SESSION, "List my purchases.")
+    outcomes = {step["tool"]: step["outcome"] for step in result["trace"]}
+    assert outcomes["ai_complete_route"] == "error"
+    assert outcomes["get_customer_profile"] == "success"
+    assert outcomes["list_customer_orders"] == "success"
+    assert result["action"] == "answer"
+
+
+def test_answer_model_failure_uses_profile_fallback(monkeypatch):
+    def fake_complete(_conn, prompt, _schema):
+        if "You route a retail" in prompt:
+            return {
+                "intent": "orders",
+                "tools": ["list_customer_orders"],
+                "order_id": "",
+                "ticket_id": "",
+                "policy_id": "",
+                "search_query": "",
+                "needs_clarification": False,
+                "clarifying_question": "",
+            }
+        raise RuntimeError("answer failed")
+
+    monkeypatch.setattr("servicing_agent.agent.retail_orchestrator.complete_json", fake_complete)
+    _patch_runtime(monkeypatch)
+    result = run_retail_turn(object(), SESSION, "List my purchases.")
+    outcomes = {step["tool"]: step["outcome"] for step in result["trace"]}
+    assert outcomes["ai_complete_answer"] == "error"
+    assert "2 visible orders" in result["answer"]
 
 
 def test_order_id_and_citation_helpers():

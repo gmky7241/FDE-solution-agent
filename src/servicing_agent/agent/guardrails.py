@@ -67,12 +67,35 @@ def validate_source_ids(claimed: list[str], allowed: list[str]) -> list[str]:
     return valid or list(allowed)
 
 
+RETAIL_HUMAN_PATTERNS = (
+    r"\bhuman\b",
+    r"\bagent please\b",
+    r"\bescalat",
+    r"\bspeak to (someone|a person|a representative)\b",
+    r"\btalk to (someone|a person|a representative)\b",
+)
+RETAIL_HIGH_RISK_PATTERNS = (
+    r"\brefund\b",
+    r"\bcancel",
+    r"\bpassword\b",
+    r"\bssn\b",
+)
+
+
 def wants_human(prompt: str) -> bool:
     return any(re.search(pattern, prompt, re.IGNORECASE) for pattern in HUMAN_PATTERNS)
 
 
 def is_high_risk(prompt: str) -> bool:
     return any(re.search(pattern, prompt, re.IGNORECASE) for pattern in HIGH_RISK_PATTERNS)
+
+
+def retail_wants_human(prompt: str) -> bool:
+    return any(re.search(pattern, prompt, re.IGNORECASE) for pattern in RETAIL_HUMAN_PATTERNS)
+
+
+def retail_is_high_risk(prompt: str) -> bool:
+    return any(re.search(pattern, prompt, re.IGNORECASE) for pattern in RETAIL_HIGH_RISK_PATTERNS)
 
 
 def needs_reconciliation(prompt: str) -> bool:

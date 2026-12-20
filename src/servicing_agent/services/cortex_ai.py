@@ -19,7 +19,7 @@ def complete_json(conn: Any, prompt: str, response_format: dict[str, Any]) -> di
         SELECT AI_COMPLETE(
           model => %s,
           prompt => %s,
-          model_parameters => {'temperature': 0, 'max_tokens': 800},
+          model_parameters => {'temperature': 0, 'max_tokens': 4096},
           response_format => PARSE_JSON(%s)
         )
         """,
