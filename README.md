@@ -1,10 +1,12 @@
 # Servicing agent
 
-Local proof of concept for enterprise retail customer servicing. The approved domain is retail, using the Olist Brazilian E-Commerce dataset plus labeled synthetic support records.
+Local proof of concept for enterprise customer servicing.
 
-The active requirements are in [docs/requirements.md](docs/requirements.md) (v2.0). The approved architecture direction is [docs/Retail_Servicing_Agent_Cursor.md](docs/Retail_Servicing_Agent_Cursor.md). Telecom requirements v1.0 are archived in [docs/requirements_telecom_v1.md](docs/requirements_telecom_v1.md).
+On branch `enterprise/maple-payments`, the selected target domain is Maple Payments. Active enterprise requirements are in [docs/enterprise_requirements.md](docs/enterprise_requirements.md). Retail requirements remain in [docs/requirements.md](docs/requirements.md) (v2.0) as the rollback path.
 
-The current running application is the retail Streamlit chat. It uses `run_retail_turn`, the six verified demo customers, and a visible replay clock. Telecom objects, tools, and the previous Streamlit baseline remain in Git history for rollback.
+The current running application is still the retail Streamlit chat. It uses `run_retail_turn`, the six verified demo customers, and a visible replay clock. Telecom objects, tools, the retail implementation, and `SERVICING_POC_DB` remain in place for rollback. Do not rewrite Streamlit or the orchestrator during enterprise identity, retrieval, and knowledge preparation.
+
+The approved retail architecture direction is [docs/Retail_Servicing_Agent_Cursor.md](docs/Retail_Servicing_Agent_Cursor.md). Telecom requirements v1.0 are archived in [docs/requirements_telecom_v1.md](docs/requirements_telecom_v1.md).
 
 The stack is Python 3.13, Snowflake SQL, Cortex AI, Cortex Search, and Streamlit. Customer authorization is enforced in Python, outside the model.
 
@@ -128,6 +130,7 @@ uv run pytest
 ```bash
 REQUIRE_RETAIL_APP=1 REQUIRE_SUPPORT_APP=1 uv run pytest -q -rs tests/integration/test_retail_retrieval.py tests/integration/test_support_retrieval.py
 REQUIRE_RETAIL_AGENT=1 uv run pytest -q tests/integration/test_retail_agent_live.py
+REQUIRE_ENTERPRISE_APP=1 uv run pytest -q -rs tests/integration/test_enterprise_retrieval.py
 ```
 
 ### Non-preset generalization checks
@@ -192,7 +195,13 @@ Not created yet, because candidate business content is still pending:
 
 | File | Role |
 |---|---|
-| [docs/requirements.md](docs/requirements.md) | Active retail requirements v2.0 |
+| [docs/enterprise_requirements.md](docs/enterprise_requirements.md) | Active Maple Payments enterprise requirements on this branch |
+| [docs/enterprise_ingestion.md](docs/enterprise_ingestion.md) | Isolated Maple Snowflake ingestion, reconciliation, and rollback |
+| [docs/enterprise_retrieval.md](docs/enterprise_retrieval.md) | Enterprise session identity, reporter-scoped tools, and verification |
+| [docs/enterprise_knowledge_inventory.md](docs/enterprise_knowledge_inventory.md) | Public Maple knowledge inventory and deferred Search preparation |
+| [docs/enterprise_demo_candidates.md](docs/enterprise_demo_candidates.md) | Verified demonstration account and user candidates |
+| [docs/enterprise_maple_profile.md](docs/enterprise_maple_profile.md) | Verified local Maple Payments data profile |
+| [docs/requirements.md](docs/requirements.md) | Retail requirements v2.0, preserved as rollback |
 | [docs/Retail_Servicing_Agent_Cursor.md](docs/Retail_Servicing_Agent_Cursor.md) | Approved retail architecture direction |
 | [docs/architecture.md](docs/architecture.md) | Target retail flow and current telecom baseline |
 | [docs/retail_ingestion.md](docs/retail_ingestion.md) | Reviewed Milestone 3 load, reconciliation, and rollback steps |
