@@ -1,6 +1,6 @@
 # Milestone 5 plan: synthetic support history and public knowledge
 
-Status: planning and technical validation only. Support tables, retail Search, and candidate-authored scenarios are not created yet.
+Status: empty SUPPORT and knowledge objects are created. Retail Search and candidate-authored scenarios remain pending.
 
 This plan preserves `RetailSession`, parameterized retail SQL, `SERVICING_APP_ROLE`, and historical replay. Orchestration and Streamlit stay unchanged until support and knowledge retrieval are independently verified.
 
@@ -220,4 +220,4 @@ Validation rejects a guide that invents a product name from description length, 
 
 ## Implementation gate
 
-Do not create SUPPORT rows or the retail Search service until the candidate authors the scenarios and policy text. After that, implement schema, load, grants, and retrieval tools, then verify them without changing orchestration or Streamlit.
+Empty SUPPORT tables, customer views, knowledge tables, validators, and retrieval tools are implemented. Do not load SUPPORT rows or create the retail Search service until the candidate authors the scenarios and policy text. After that, load, index, and verify isolation without changing orchestration or Streamlit. See [retail_support_knowledge.md](retail_support_knowledge.md).

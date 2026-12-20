@@ -1,0 +1,30 @@
+scenario_id:
+customer_unique_id:
+order_id:
+as_of_timestamp:
+
+business_context:
+
+customer_question:
+
+support_ticket:
+  ticket_id:
+  subject:
+  opened_at:
+
+ticket_events:
+  - timestamp:
+    status:
+    description:
+
+call_transcripts:
+  - timestamp:
+    conversation:
+    visibility:
+
+case_notes:
+  - timestamp:
+    content:
+    visibility:
+
+applicable_policies:

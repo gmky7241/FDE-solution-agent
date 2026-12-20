@@ -50,3 +50,5 @@ REQUIRE_RETAIL_APP=1 uv run pytest tests/integration/test_retail_retrieval.py
 ```
 
 The live test uses the `servicing_app` connection and `SERVICING_APP_ROLE` with secondary roles disabled.
+
+Milestone 5 support and knowledge retrieval extends these session contracts. See [retail_support_knowledge.md](retail_support_knowledge.md). Orchestration and Streamlit remain unchanged.

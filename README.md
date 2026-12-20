@@ -4,7 +4,7 @@ Local proof of concept for enterprise retail customer servicing. The approved do
 
 The active requirements are in [docs/requirements.md](docs/requirements.md) (v2.0). The approved architecture direction is [docs/Retail_Servicing_Agent_Cursor.md](docs/Retail_Servicing_Agent_Cursor.md). Telecom requirements v1.0 are archived in [docs/requirements_telecom_v1.md](docs/requirements_telecom_v1.md).
 
-The current running application is still the telecom baseline. Retail requirements are active. Olist is loaded into isolated `RAW_RETAIL` tables and `RETAIL` views. Python tools still read telecom tables. Telecom objects are kept for rollback.
+The current running application is still the telecom baseline. Retail requirements are active. Olist is loaded into isolated `RAW_RETAIL` tables and `RETAIL` views. Retail order tools and Milestone 5 support/knowledge tools are implemented and not yet wired into orchestration. Telecom objects are kept for rollback.
 
 The stack is Python 3.13, Snowflake SQL, Cortex AI, Cortex Search, and Streamlit. Customer authorization is enforced in Python, outside the model.
 
@@ -129,14 +129,17 @@ src/servicing_agent/
   tools/                 Customer, ticket, knowledge, and escalation tools
   services/              Snowflake, Cortex AI, Cortex Search
   models/                Pydantic contracts
-sql/                     Telecom setup plus retail ingestion, views, reconciliation, and rollback
-scripts/                 Local Olist prepare, validation, preflight, load, reconciliation, and restore
+sql/                     Telecom setup plus retail ingestion, retrieval grants, and support setup
+scripts/                 Local Olist and support validation, load, reconciliation, and restore
 tests/unit/              Guardrail, model, and retail SQL contract tests
 tests/data/              Local Olist integrity tests
-tests/integration/       Optional retail Snowflake reconciliation tests
+tests/integration/       Optional retail Snowflake retrieval and isolation tests
 docs/                    Requirements, reviews, and architecture notes
 data/raw/                Ignored verified Olist ZIP working copy
 data/processed/          Ignored extracted CSVs and validation report
+data/synthetic/          Candidate-authored support fixture templates
+knowledge/               Candidate-authored policy and product-guide templates
+evals/                   Blank scenario and expected-outcome templates
 streamlit_app.py         Streamlit entry point
 pyproject.toml
 uv.lock
@@ -144,11 +147,10 @@ uv.lock
 .env.example
 ```
 
-Not created yet, because they have no working retail functionality:
+Not created yet, because candidate business content is still pending:
 
-- retail Search service
-- `evals/`
-- empty placeholder test folders
+- retail Search service `RETAIL_POLICY_SEARCH`
+- authored support scenarios, policy text, and gold-set answers
 
 ## Documentation
 
@@ -160,6 +162,7 @@ Not created yet, because they have no working retail functionality:
 | [docs/retail_ingestion.md](docs/retail_ingestion.md) | Reviewed Milestone 3 load, reconciliation, and rollback steps |
 | [docs/retail_retrieval.md](docs/retail_retrieval.md) | Milestone 4 retail retrieval tools, grants, and verification |
 | [docs/retail_support_knowledge_plan.md](docs/retail_support_knowledge_plan.md) | Milestone 5 support history and public knowledge plan |
+| [docs/retail_support_knowledge.md](docs/retail_support_knowledge.md) | Milestone 5 support and knowledge infrastructure runbook |
 | [docs/requirements_telecom_v1.md](docs/requirements_telecom_v1.md) | Archived telecom requirements v1.0 |
 | [docs/stage1_runtime_verification.md](docs/stage1_runtime_verification.md) | Snowflake role, Cortex, and Search checks |
 | [docs/data_foundation_review.md](docs/data_foundation_review.md) | Synthetic telecom foundation review |
@@ -182,5 +185,5 @@ Not created yet, because they have no working retail functionality:
 - Duplicate escalation prevention is select-then-insert, so a concurrent race remains possible.
 - The candidate gold-set evaluation file is not authored yet.
 - Retail retrieval tools are implemented and not yet wired into orchestration or Streamlit.
-- Synthetic retail support data and retail Search are not implemented.
+- Support and knowledge infrastructure is ready for candidate-authored content. Retail Search is created only after approved public documents are loaded.
 - Salesforce, Agentforce, Agent Script, Service Cloud, and Data 360 remain proposed production options.
