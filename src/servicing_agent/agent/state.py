@@ -30,6 +30,21 @@ def evidence_ids(evidence: dict[str, Any]) -> list[str]:
         ids.append(item["interaction_id"])
     for item in history.get("case_notes") or []:
         ids.append(item["note_id"])
+    profile = evidence.get("profile") or {}
+    if profile.get("customer_unique_id"):
+        ids.append(profile["customer_unique_id"])
+    for order in evidence.get("orders") or []:
+        if order.get("order_id"):
+            ids.append(order["order_id"])
+    order = evidence.get("order") or {}
+    if order.get("order_id"):
+        ids.append(order["order_id"])
+    for item in evidence.get("interactions") or []:
+        if item.get("record_id"):
+            ids.append(item["record_id"])
+    policy = evidence.get("policy") or {}
+    if policy.get("source_id"):
+        ids.append(policy["source_id"])
     deduped: list[str] = []
     for item in ids:
         if item and item not in deduped:

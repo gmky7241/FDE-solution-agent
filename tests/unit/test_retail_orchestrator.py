@@ -1,0 +1,242 @@
+from datetime import datetime
+from decimal import Decimal
+from typing import Any
+
+from servicing_agent.agent.guardrails import mentioned_order_ids, validate_source_ids
+from servicing_agent.agent.retail_orchestrator import run_retail_turn
+from servicing_agent.models.retail import (
+    CustomerProfile,
+    OrderSummary,
+    RetailSession,
+    UnavailableRecord,
+)
+from servicing_agent.models.support import KnowledgeDocument, SupportTicket
+
+CUSTOMER = "7c9413ff10fed052fb495b0ad0cec637"
+ORDER_ONE = "a3ba21f961c9d61f7502766974371616"
+ORDER_TWO = "5d848f3d93a493c1c8955e018240e7ca"
+SESSION = RetailSession(customer_unique_id=CUSTOMER, as_of=datetime(2018, 4, 1, 12, 0, 0))
+
+
+def _profile() -> CustomerProfile:
+    return CustomerProfile(
+        customer_unique_id=CUSTOMER,
+        customer_city="goianira",
+        customer_state="GO",
+        customer_zip_code_prefix="75360",
+        visible_order_count=2,
+        first_visible_purchase=datetime(2018, 3, 4, 8, 56, 57),
+        last_visible_purchase=datetime(2018, 3, 20, 10, 0, 0),
+        as_of=SESSION.as_of,
+    )
+
+
+def _order(order_id: str) -> OrderSummary:
+    return OrderSummary(
+        order_id=order_id,
+        customer_unique_id=CUSTOMER,
+        customer_city="goianira",
+        customer_state="GO",
+        visible_progress="in_transit",
+        order_purchase_timestamp=datetime(2018, 3, 4, 8, 56, 57),
+        order_approved_at=datetime(2018, 3, 4, 9, 9, 52),
+        order_delivered_carrier_date=datetime(2018, 3, 7, 20, 35, 21),
+        order_delivered_customer_date=None,
+        order_estimated_delivery_date=datetime(2018, 3, 27, 0, 0, 0),
+        delivery_visible=False,
+        overdue_days=5,
+        delivery_delay_days=None,
+        item_count=1,
+        item_total=Decimal("59.99"),
+        freight_total=Decimal("16.18"),
+        payment_count=1,
+        payment_total=Decimal("76.17"),
+        payment_types="credit_card",
+    )
+
+
+def _ticket(ticket_id: str) -> SupportTicket:
+    return SupportTicket(
+        ticket_id=ticket_id,
+        customer_unique_id=CUSTOMER,
+        order_id=ORDER_ONE,
+        category="delivery",
+        subject="pending candidate subject",
+        opened_at=datetime(2018, 3, 28, 9, 0, 0),
+        visible_status="OPEN",
+        visible_status_at=datetime(2018, 3, 28, 9, 0, 0),
+    )
+
+
+def _policy() -> KnowledgeDocument:
+    return KnowledgeDocument(
+        source_id="SRC_DELIVERY",
+        doc_type="POLICY",
+        policy_id="POL_DELIVERY",
+        title="Delivery",
+        version="v1",
+        effective_from=datetime(2017, 1, 1).date(),
+        visibility="PUBLIC",
+        chunk_text="Candidate-authored delivery rule.",
+    )
+
+
+def _patch_runtime(monkeypatch, **overrides: Any) -> None:
+    monkeypatch.setattr(
+        "servicing_agent.agent.retail_orchestrator.get_customer_profile",
+        overrides.get("profile", lambda _conn, _session: _profile()),
+    )
+    monkeypatch.setattr(
+        "servicing_agent.agent.retail_orchestrator.list_customer_orders",
+        overrides.get("orders", lambda _conn, _session: [_order(ORDER_ONE)]),
+    )
+    monkeypatch.setattr(
+        "servicing_agent.agent.retail_orchestrator.get_order_details",
+        overrides.get(
+            "order",
+            lambda _conn, _session, order_id: (
+                _order(order_id)
+                if order_id == ORDER_ONE
+                else UnavailableRecord(record_type="order")
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        "servicing_agent.agent.retail_orchestrator.list_tickets",
+        overrides.get("tickets", lambda _conn, _session, _order_id=None: []),
+    )
+    monkeypatch.setattr(
+        "servicing_agent.agent.retail_orchestrator.get_ticket",
+        overrides.get(
+            "ticket",
+            lambda _conn, _session, _ticket_id: UnavailableRecord(record_type="ticket"),
+        ),
+    )
+    monkeypatch.setattr(
+        "servicing_agent.agent.retail_orchestrator.get_interactions",
+        overrides.get("interactions", lambda _conn, _session, _ticket_id: []),
+    )
+    monkeypatch.setattr(
+        "servicing_agent.agent.retail_orchestrator.search_retail_guidance",
+        overrides.get("search", lambda _conn, _session, _query: [_policy()]),
+    )
+    monkeypatch.setattr(
+        "servicing_agent.agent.retail_orchestrator.get_applicable_policy",
+        overrides.get("policy", lambda _conn, _session, _policy_id: _policy()),
+    )
+
+
+def test_retail_turn_uses_session_identity_and_valid_citations(monkeypatch):
+    calls: list[str] = []
+
+    def fake_complete(_conn, prompt, _schema):
+        calls.append(prompt)
+        if "You route a retail" in prompt:
+            return {
+                "intent": "order_status",
+                "tools": ["get_order_details", "search_retail_guidance"],
+                "order_id": ORDER_ONE,
+                "ticket_id": "",
+                "policy_id": "",
+                "search_query": "delivery policy",
+                "needs_clarification": False,
+                "clarifying_question": "",
+            }
+        return {
+            "answer": "The selected order is still in transit.",
+            "source_ids": [ORDER_ONE, "INVENTED_SOURCE"],
+        }
+
+    monkeypatch.setattr("servicing_agent.agent.retail_orchestrator.complete_json", fake_complete)
+    _patch_runtime(monkeypatch)
+    result = run_retail_turn(
+        object(),
+        SESSION,
+        f"Where is order {ORDER_ONE}?",
+        history=[{"role": "user", "content": " earlier question"}],
+    )
+    assert result["action"] == "answer"
+    assert result["source_ids"] == [ORDER_ONE]
+    assert "INVENTED_SOURCE" not in result["source_ids"]
+    assert CUSTOMER in calls[0]
+    assert "2018-04-01 12:00:00" in calls[0]
+    assert "earlier question" in calls[0]
+
+
+def test_multiple_orders_require_clarification(monkeypatch):
+    monkeypatch.setattr(
+        "servicing_agent.agent.retail_orchestrator.complete_json",
+        lambda *_args, **_kwargs: {
+            "intent": "order_status",
+            "tools": ["list_customer_orders"],
+            "order_id": "",
+            "ticket_id": "",
+            "policy_id": "",
+            "search_query": "",
+            "needs_clarification": False,
+            "clarifying_question": "",
+        },
+    )
+    _patch_runtime(
+        monkeypatch,
+        orders=lambda _conn, _session: [_order(ORDER_ONE), _order(ORDER_TWO)],
+    )
+    result = run_retail_turn(object(), SESSION, "Where is my order?")
+    assert result["action"] == "clarify"
+    assert ORDER_ONE in result["answer"]
+    assert ORDER_TWO in result["answer"]
+
+
+def test_foreign_or_missing_order_stays_unavailable(monkeypatch):
+    monkeypatch.setattr(
+        "servicing_agent.agent.retail_orchestrator.complete_json",
+        lambda *_args, **_kwargs: {
+            "intent": "order_status",
+            "tools": ["get_order_details"],
+            "order_id": ORDER_TWO,
+            "ticket_id": "",
+            "policy_id": "",
+            "search_query": "",
+            "needs_clarification": False,
+            "clarifying_question": "",
+        },
+    )
+    _patch_runtime(monkeypatch)
+    result = run_retail_turn(object(), SESSION, f"Where is order {ORDER_TWO}?")
+    assert result["action"] == "clarify"
+    assert "could not find that order" in result["answer"]
+
+
+def test_high_risk_request_stops_before_answer_and_does_not_write(monkeypatch):
+    writes: list[str] = []
+    monkeypatch.setattr(
+        "servicing_agent.agent.retail_orchestrator.complete_json",
+        lambda *_args, **_kwargs: {
+            "intent": "refund",
+            "tools": ["get_customer_profile"],
+            "order_id": "",
+            "ticket_id": "",
+            "policy_id": "",
+            "search_query": "",
+            "needs_clarification": False,
+            "clarifying_question": "",
+        },
+    )
+    _patch_runtime(monkeypatch)
+    monkeypatch.setattr(
+        "servicing_agent.tools.escalation.create_escalation",
+        lambda *_args, **_kwargs: writes.append("wrote"),
+    )
+    result = run_retail_turn(object(), SESSION, "Please refund this order.")
+    assert result["action"] == "escalate"
+    assert result["receipt"] is None
+    assert writes == []
+
+
+def test_order_id_and_citation_helpers():
+    assert mentioned_order_ids(f"Check {ORDER_ONE} and {ORDER_ONE}") == [ORDER_ONE]
+    assert validate_source_ids(["INVENTED"], [ORDER_ONE, "SRC_DELIVERY"]) == [
+        ORDER_ONE,
+        "SRC_DELIVERY",
+    ]
+    assert validate_source_ids([ORDER_ONE], [ORDER_ONE, "SRC_DELIVERY"]) == [ORDER_ONE]

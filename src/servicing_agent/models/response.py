@@ -16,6 +16,17 @@ class RouteDecision(BaseModel):
     clarifying_question: str = ""
 
 
+class RetailRouteDecision(BaseModel):
+    intent: str
+    tools: list[str] = Field(default_factory=list)
+    order_id: str = ""
+    ticket_id: str = ""
+    policy_id: str = ""
+    search_query: str = ""
+    needs_clarification: bool = False
+    clarifying_question: str = ""
+
+
 class AnswerPayload(BaseModel):
     answer: str
     source_ids: list[str] = Field(default_factory=list)
@@ -54,6 +65,33 @@ ROUTE_SCHEMA = {
             "intent",
             "tools",
             "ticket_id",
+            "search_query",
+            "needs_clarification",
+            "clarifying_question",
+        ],
+    },
+}
+
+RETAIL_ROUTE_SCHEMA = {
+    "type": "json",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "intent": {"type": "string"},
+            "tools": {"type": "array", "items": {"type": "string"}},
+            "order_id": {"type": "string"},
+            "ticket_id": {"type": "string"},
+            "policy_id": {"type": "string"},
+            "search_query": {"type": "string"},
+            "needs_clarification": {"type": "boolean"},
+            "clarifying_question": {"type": "string"},
+        },
+        "required": [
+            "intent",
+            "tools",
+            "order_id",
+            "ticket_id",
+            "policy_id",
             "search_query",
             "needs_clarification",
             "clarifying_question",

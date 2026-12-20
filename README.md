@@ -184,6 +184,7 @@ Not created yet, because candidate business content is still pending:
 - Cursor MCP is still `ACCOUNTADMIN` until a restricted PAT is created by the candidate.
 - Duplicate escalation prevention is select-then-insert, so a concurrent race remains possible.
 - The candidate gold-set evaluation file is not authored yet.
-- Retail retrieval tools are implemented and not yet wired into orchestration or Streamlit.
+- Retail orchestration is implemented against the existing retrieval tools and is not yet wired into Streamlit.
+- Retail retrieval tools remain available independently of orchestration.
 - Support and knowledge infrastructure is ready for candidate-authored content. Retail Search is created only after approved public documents are loaded.
 - Salesforce, Agentforce, Agent Script, Service Cloud, and Data 360 remain proposed production options.

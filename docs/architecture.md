@@ -15,6 +15,8 @@ The running application is still the telecom POC:
 
 That baseline stays in place until a verified retail milestone replaces the corresponding path. Telecom Snowflake objects are retained for rollback.
 
+`run_retail_turn` is the retail orchestrator. It binds `customer_unique_id` and `as_of` from the session, allowlists retail tools, keeps order and ticket evidence separate, and validates cited source IDs. Streamlit still calls the telecom orchestrator. Escalation writes remain a later milestone.
+
 ## Target retail flow
 
 1. Streamlit loads a simulated retail session customer and a visible as-of time.

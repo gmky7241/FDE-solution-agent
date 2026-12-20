@@ -21,6 +21,7 @@ HIGH_RISK_PATTERNS = (
 )
 TICKET_ID_RE = re.compile(r"\bTKT_\d+\b", re.IGNORECASE)
 CUSTOMER_ID_RE = re.compile(r"\bCUST_\d+\b", re.IGNORECASE)
+RETAIL_ID_RE = re.compile(r"\b[0-9a-f]{32}\b", re.IGNORECASE)
 
 
 def mentioned_ticket_id(prompt: str) -> str | None:
@@ -33,6 +34,37 @@ def mentioned_foreign_customer(prompt: str, session_customer: str) -> str | None
         if match.upper() != session_customer:
             return match.upper()
     return None
+
+
+def mentioned_order_ids(prompt: str) -> list[str]:
+    found: list[str] = []
+    for match in RETAIL_ID_RE.findall(prompt):
+        value = match.lower()
+        if value not in found:
+            found.append(value)
+    return found
+
+
+def retail_needs_reconciliation(prompt: str) -> bool:
+    text = prompt.lower()
+    return any(
+        word in text
+        for word in (
+            "promised",
+            "previous",
+            "last time",
+            "called",
+            "transcript",
+            "case note",
+            "unresolved",
+        )
+    )
+
+
+def validate_source_ids(claimed: list[str], allowed: list[str]) -> list[str]:
+    allowed_set = set(allowed)
+    valid = [item for item in claimed if item in allowed_set]
+    return valid or list(allowed)
 
 
 def wants_human(prompt: str) -> bool:

@@ -7,7 +7,7 @@ import pytest
 import snowflake.connector
 
 from servicing_agent.models.retail import RetailSession, UnavailableRecord
-from servicing_agent.models.support import SupportTicket
+from servicing_agent.models.support import SupportInteraction, SupportTicket, TicketEvent
 from servicing_agent.services.snowflake import connect, fetch_value
 from servicing_agent.tools.knowledge_retail import get_applicable_policy
 from servicing_agent.tools.support import (
@@ -57,6 +57,24 @@ def test_app_role_reads_customer_views_and_cannot_read_private_tables():
         conn.close()
 
 
+def _isolation_as_of(fixtures, ticket) -> datetime:
+    timestamps = [ticket.opened_at]
+    timestamps.extend(
+        event.occurred_at for event in fixtures.ticket_events if event.ticket_id == ticket.ticket_id
+    )
+    timestamps.extend(
+        transcript.interaction_ts
+        for transcript in fixtures.transcripts
+        if transcript.ticket_id == ticket.ticket_id and transcript.visibility == "CUSTOMER"
+    )
+    timestamps.extend(
+        note.note_ts
+        for note in fixtures.case_notes
+        if note.ticket_id == ticket.ticket_id and note.visibility == "CUSTOMER"
+    )
+    return max(timestamps)
+
+
 def test_customer_a_cannot_read_customer_b_support_history():
     fixtures = load_support_fixtures()
     customer_b_tickets = [
@@ -65,9 +83,10 @@ def test_customer_a_cannot_read_customer_b_support_history():
     if not customer_b_tickets:
         pytest.skip("Customer B support fixtures are not authored yet")
     ticket = customer_b_tickets[0]
+    as_of = _isolation_as_of(fixtures, ticket)
     conn = connect()
     try:
-        owner = RetailSession(customer_unique_id=CUSTOMER_B, as_of=ticket.opened_at)
+        owner = RetailSession(customer_unique_id=CUSTOMER_B, as_of=as_of)
         visible = get_ticket(conn, owner, ticket.ticket_id)
         if visible == UnavailableRecord(record_type="ticket"):
             pytest.skip("Customer B support fixtures are not loaded yet")
@@ -75,17 +94,28 @@ def test_customer_a_cannot_read_customer_b_support_history():
         events = get_ticket_events(conn, owner, ticket.ticket_id)
         interactions = get_interactions(conn, owner, ticket.ticket_id)
         assert isinstance(events, list)
+        assert events
+        assert all(isinstance(event, TicketEvent) for event in events)
         assert isinstance(interactions, list)
-        foreign = RetailSession(customer_unique_id=CUSTOMER_A, as_of=ticket.opened_at)
+        customer_visible_fixture_count = sum(
+            1
+            for transcript in fixtures.transcripts
+            if transcript.ticket_id == ticket.ticket_id and transcript.visibility == "CUSTOMER"
+        ) + sum(
+            1
+            for note in fixtures.case_notes
+            if note.ticket_id == ticket.ticket_id and note.visibility == "CUSTOMER"
+        )
+        if customer_visible_fixture_count:
+            assert interactions
+            assert all(isinstance(item, SupportInteraction) for item in interactions)
+        foreign = RetailSession(customer_unique_id=CUSTOMER_A, as_of=as_of)
         unavailable = UnavailableRecord(record_type="ticket")
         assert get_ticket(conn, foreign, ticket.ticket_id) == unavailable
         assert get_ticket_events(conn, foreign, ticket.ticket_id) == unavailable
         assert get_interactions(conn, foreign, ticket.ticket_id) == unavailable
         foreign_tickets = list_tickets(conn, foreign)
         assert all(item.ticket_id != ticket.ticket_id for item in foreign_tickets)
-        owner_interactions = [item for item in interactions if item.ticket_id == ticket.ticket_id]
-        foreign_interactions = get_interactions(conn, foreign, ticket.ticket_id)
-        assert foreign_interactions == unavailable
-        assert all(item.customer_unique_id == CUSTOMER_B for item in owner_interactions)
+        assert all(item.customer_unique_id == CUSTOMER_B for item in interactions)
     finally:
         conn.close()
