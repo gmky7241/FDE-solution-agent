@@ -19,7 +19,7 @@ A mid-market B2B payments company needs customer servicing over account identity
 - Combined ticket and product-guidance answers
 - Developer diagnostics for routing, retrieval, and latency
 
-Ticket status is the dataset snapshot. Escalation persistence and a scored evaluation runner are not implemented.
+Ticket status is the dataset snapshot. A live human handoff is not available in this prototype. Escalation persistence and a scored evaluation runner are not implemented.
 
 ## Architecture
 
@@ -152,9 +152,9 @@ Demo sessions:
 
 Approved articles are `ART-001` through `ART-054`. `ART-055` is internal and excluded. The verified corpus is 56 chunks across 54 articles.
 
-The Search service was activated for verification and is currently suspended. Direct lookup by approved article ID still works. While Search is suspended, product search returns unavailable.
+The Search service was resumed for final POC verification and is currently suspended. Direct lookup by approved article ID still works. While Search is suspended, product search returns unavailable.
 
-Resume, suspend, and cost monitoring are documented in [docs/enterprise_search_activation.md](docs/enterprise_search_activation.md). Do not recreate or delete the service during ordinary application use.
+Resume, suspend, and cost monitoring are documented in [docs/enterprise_search_activation.md](docs/enterprise_search_activation.md) and [docs/demo_runbook.md](docs/demo_runbook.md). Do not recreate or delete the service during ordinary application use.
 
 ## Testing
 
@@ -182,13 +182,13 @@ Search tests remain opt-in with `REQUIRE_ENTERPRISE_SEARCH=1` and should run onl
 - Ticket status cannot be replayed historically.
 - Transcript retrieval is not granted to the application role.
 - Cortex Search is currently suspended.
-- Escalation handoff persistence is not implemented.
+- A live human handoff cannot be submitted. Escalation persistence is not implemented.
 - No scored Maple evaluation gold set is published.
 - Cursor MCP remains `ACCOUNTADMIN` until a restricted connection is verified.
 
 ## Remaining planned functionality
 
-- Reviewed Search resume for a later demonstration
+- Reviewed Search resume before a live product-search demonstration
 - Optional transcript review before any customer-facing transcript access
 - Escalation and evaluation features, if later authorized
 - Salesforce, Agentforce, Agent Script, Service Cloud, and Data 360 remain proposed production options
@@ -199,6 +199,7 @@ Search tests remain opt-in with `REQUIRE_ENTERPRISE_SEARCH=1` and should run onl
 |---|---|
 | [docs/enterprise_requirements.md](docs/enterprise_requirements.md) | Active requirements |
 | [docs/architecture.md](docs/architecture.md) | Runtime architecture |
+| [docs/demo_runbook.md](docs/demo_runbook.md) | Demonstration startup, Search resume, and recovery |
 | [docs/enterprise_maple_profile.md](docs/enterprise_maple_profile.md) | Dataset profile and data dictionary |
 | [docs/enterprise_retrieval.md](docs/enterprise_retrieval.md) | Identity, authorization, and retrieval |
 | [docs/enterprise_ingestion.md](docs/enterprise_ingestion.md) | Snowflake ingestion and reconciliation |

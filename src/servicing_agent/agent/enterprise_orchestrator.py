@@ -57,15 +57,67 @@ ORDINAL_RE = re.compile(
 )
 LIST_MORE_RE = re.compile(r"\bshow more tickets\b", re.IGNORECASE)
 ARTICLE_ID_RE = re.compile(r"\bART-\d+\b", re.IGNORECASE)
-HUMAN_RE = re.compile(
-    r"\b(?:human|representative|speak to (?:someone|a person)|talk to (?:someone|a person)|escalat)\b",
-    re.IGNORECASE,
-)
 OPEN_RE = re.compile(r"\bopen tickets?\b", re.IGNORECASE)
 SOLVED_RE = re.compile(r"\b(?:solved|resolved|closed) tickets?\b", re.IGNORECASE)
 CONVERSATION_RE = re.compile(
-    r"\b(?:conversation|previous (?:support|conversation)|what did (?:support|you) say)\b",
+    r"\b(?:conversation|previous (?:support|conversation|escalation)|"
+    r"what did (?:support|you|(?:the |a )?(?:representative|agent|person)) say|"
+    r"(?:representative|agent) (?:said|told|wrote|replied)|"
+    r"previously escalat)\b",
     re.IGNORECASE,
+)
+HISTORICAL_SUPPORT_RE = re.compile(
+    r"\b(?:what did (?:the |a )?(?:representative|agent|person|human|support) say|"
+    r"(?:representative|agent) (?:said|told|wrote|replied)|"
+    r"previous(?:ly)? (?:support )?(?:conversation|escalation|representative)|"
+    r"prior (?:support )?(?:conversation|escalation)|"
+    r"earlier (?:support )?(?:conversation|escalation)|"
+    r"was (?:this|the|my) ticket (?:previously )?escalated)\b",
+    re.IGNORECASE,
+)
+HUMAN_REQUEST_RE = re.compile(
+    r"\b(?:"
+    r"(?:speak|talk) (?:to|with) (?:a |an )?(?:human|person|representative|agent|someone)|"
+    r"(?:connect|transfer|hand(?: |-)?off) (?:me |this )?(?:to |with )?(?:a )?"
+    r"(?:human|person|representative|agent)|"
+    r"(?:i (?:want|need|would like)|please) (?:to )?(?:speak|talk) (?:to|with) "
+    r"(?:a |an )?(?:human|person|representative|agent)|"
+    r"(?:i (?:want|need)|please) (?:a )?(?:human|live) (?:agent|representative|person|assistance|support)|"
+    r"human (?:agent|assistance|support|help)|"
+    r"live (?:agent|person|representative)|"
+    r"(?:please escalate|escalate (?:this|my|the)|i (?:want|need) to escalate|"
+    r"request(?:ing)? (?:an )?escalation)"
+    r")\b",
+    re.IGNORECASE,
+)
+UNAVAILABLE_ARTICLE_MESSAGE = "I could not find that article."
+SEARCH_UNAVAILABLE_MESSAGE = (
+    "Product guidance is currently unavailable. "
+    "I can look up an approved public article if you provide its ID."
+)
+RETRIEVAL_FAILURE_MESSAGE = "I could not retrieve product guidance right now. Please try again."
+INSUFFICIENT_KNOWLEDGE_MESSAGE = (
+    "I found no approved article that addresses this question. "
+    "I cannot provide unsupported product guidance."
+)
+HUMAN_HANDOFF_MESSAGE = (
+    "I cannot submit a live handoff to a person in this prototype. "
+    "You can continue with account, ticket, conversation, or product questions here."
+)
+QUALITY_LIMITATION_NOTE = (
+    "Some recorded details for this ticket are inconsistent. "
+    "I am reporting the snapshot as stored and not rewriting conflicting evidence."
+)
+CUSTOMER_UNSAFE_MARKERS = (
+    "cortex",
+    "ai_complete",
+    "snowflake",
+    "traceback",
+    "product guidance search",
+    "search did not return",
+    "quality-flag",
+    "quality flag",
+    "enterprise_servicing",
 )
 PRODUCT_RE = re.compile(
     r"\b(?:product|guidance|article|how (?:do|does|can)|invoice|checkout|refund|"
@@ -137,8 +189,9 @@ def run_enterprise_turn(
         ticket_id = _resolve_displayed_ticket(prompt, context.get("displayed_ticket_ids") or [])
     if not ticket_id and _follow_up(prompt):
         ticket_id = context.get("ticket_id")
-    article_id = _mentioned_article(prompt) or _clean(route.get("article_id"))
-    if article_id and not is_approved_article(article_id):
+    requested_article_id = _mentioned_article(prompt)
+    article_id = requested_article_id or _clean(route.get("article_id"))
+    if article_id and not requested_article_id and not is_approved_article(article_id):
         article_id = None
     status = _status_filter(prompt, route.get("ticket_status"))
     tools = _ensure_tools(prompt, tools, intent, ticket_id, article_id)
@@ -166,15 +219,34 @@ def run_enterprise_turn(
             started,
             evidence,
         )
-    if HUMAN_RE.search(prompt) or intent == "escalation":
+    if _requests_human_assistance(prompt, intent):
         evidence["reason"] = "human_requested"
         return _finish(
-            "This request needs a person to review it. A handoff record is not created in this prototype.",
+            HUMAN_HANDOFF_MESSAGE,
             "escalate",
             trace,
             started,
             evidence,
         )
+    if requested_article_id:
+        if "get_knowledge_article" in (evidence.get("tool_errors") or []):
+            evidence["reason"] = "retrieval_failure"
+            return _finish(
+                RETRIEVAL_FAILURE_MESSAGE,
+                "answer",
+                trace,
+                started,
+                evidence,
+            )
+        if _unavailable(evidence.get("article")) or not evidence.get("article"):
+            evidence["reason"] = "unavailable_article"
+            return _finish(
+                UNAVAILABLE_ARTICLE_MESSAGE,
+                "answer",
+                trace,
+                started,
+                evidence,
+            )
     tickets = evidence.get("ticket_rows") or []
     if _needs_ticket_clarification(prompt, ticket_id, tickets, tools):
         evidence["show_tickets"] = True
@@ -206,20 +278,67 @@ def run_enterprise_turn(
         intent in {"product_guidance", "combined"} or PRODUCT_RE.search(prompt)
     ):
         evidence["reason"] = evidence.get("reason") or "search_inactive"
+    if evidence.get("search_status") == "error" and (
+        intent in {"product_guidance", "combined"} or PRODUCT_RE.search(prompt)
+    ):
+        evidence["reason"] = evidence.get("reason") or "retrieval_failure"
+    if (
+        evidence.get("reason") in {"search_inactive", "retrieval_failure"}
+        and intent == "product_guidance"
+        and not evidence.get("articles")
+    ):
+        message = (
+            SEARCH_UNAVAILABLE_MESSAGE
+            if evidence.get("reason") == "search_inactive"
+            else RETRIEVAL_FAILURE_MESSAGE
+        )
+        return _finish(message, "answer", trace, started, evidence)
+    if (
+        evidence.get("reason") == "unsupported_guidance"
+        and intent == "product_guidance"
+        and not evidence.get("articles")
+    ):
+        return _finish(INSUFFICIENT_KNOWLEDGE_MESSAGE, "answer", trace, started, evidence)
     rendered = _deterministic_answer(intent, evidence)
     if rendered is not None:
         answer, source_ids = rendered
         trace.append(trace_step("deterministic_answer", "success", {"ms": 0}))
     else:
         answer, source_ids = _answer(conn, prompt, evidence, history, trace)
+        answer = _customer_safe_answer(answer, evidence)
     answer = _append_quality_limitations(evidence, answer)
     return _finish(answer, "answer", trace, started, evidence, source_ids)
 
 
 def _deterministic_route(prompt: str) -> dict[str, Any] | None:
-    if ARTICLE_ID_RE.search(prompt) or INJECTION_RE.search(prompt):
+    if INJECTION_RE.search(prompt):
         return None
+    article_id = _mentioned_article(prompt)
     ticket_id = _mentioned_ticket(prompt) or ""
+    if article_id and not ticket_id:
+        return {
+            "intent": "product_guidance",
+            "tools": ["get_knowledge_article"],
+            "ticket_id": "",
+            "article_id": article_id,
+            "search_query": "",
+            "ticket_status": "",
+            "needs_clarification": False,
+            "clarifying_question": "",
+        }
+    if article_id:
+        return None
+    if HUMAN_REQUEST_RE.search(prompt):
+        return {
+            "intent": "escalation",
+            "tools": [],
+            "ticket_id": _mentioned_ticket(prompt) or "",
+            "article_id": "",
+            "search_query": "",
+            "ticket_status": "",
+            "needs_clarification": False,
+            "clarifying_question": "",
+        }
     product = bool(PRODUCT_RE.search(prompt))
     account = bool(re.search(r"\b(?:account|organization|organisation)\b", prompt, re.IGNORECASE))
     conversation = bool(CONVERSATION_RE.search(prompt))
@@ -240,7 +359,7 @@ def _deterministic_route(prompt: str) -> dict[str, Any] | None:
             "needs_clarification": False,
             "clarifying_question": "",
         }
-    if CONVERSATION_RE.search(prompt) and ticket_id:
+    if (CONVERSATION_RE.search(prompt) or HISTORICAL_SUPPORT_RE.search(prompt)) and ticket_id:
         return {
             "intent": "conversation",
             "tools": ["get_ticket_details", "get_ticket_conversation"],
@@ -358,11 +477,10 @@ def _ensure_tools(
         required.append("list_my_tickets")
     if intent == "conversation" or CONVERSATION_RE.search(prompt):
         required.extend(["list_my_tickets", "get_ticket_conversation"])
-    if intent in {"product_guidance", "combined"} or PRODUCT_RE.search(prompt):
-        if article_id:
-            required.append("get_knowledge_article")
-        else:
-            required.extend(["search_product_guidance", "list_available_product_guidance"])
+    if article_id:
+        required.append("get_knowledge_article")
+    elif intent in {"product_guidance", "combined"} or PRODUCT_RE.search(prompt):
+        required.extend(["search_product_guidance", "list_available_product_guidance"])
     if intent == "ticket_status" and ticket_id:
         required.append("get_latest_ticket_update")
     ordered: list[str] = []
@@ -488,7 +606,12 @@ def _execute(
     if tool == "search_product_guidance":
         result = search_product_guidance(conn, session, search_query)
         if isinstance(result, UnavailableRecord):
-            evidence["search_status"] = "inactive"
+            if result.record_type == "knowledge_search_error":
+                evidence["search_status"] = "error"
+                evidence["reason"] = "retrieval_failure"
+            else:
+                evidence["search_status"] = "inactive"
+                evidence["reason"] = evidence.get("reason") or "search_inactive"
             evidence.setdefault("articles", [])
             return "unavailable"
         if isinstance(result, SessionRejected):
@@ -608,8 +731,11 @@ def _safe_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
     profile = dict(evidence.get("profile") or {})
     profile.pop("account_id", None)
     ticket = dict(evidence.get("ticket") or {})
+    reporter_id = ticket.pop("reporter_id", None)
+    quality_flags = ticket.get("quality_flags") or []
     ticket.pop("account_id", None)
-    ticket.pop("reporter_id", None)
+    ticket.pop("quality_flags", None)
+    ticket.pop("source_conversation_id", None)
     citations: list[str] = []
     if profile.get("account_name"):
         citations.append("account_profile")
@@ -619,9 +745,28 @@ def _safe_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
     for row in ticket_rows:
         citations.append(row["ticket_id"])
     conversation = evidence.get("conversation") or {}
+    safe_comments = []
     for comment in conversation.get("comments") or []:
         if comment.get("comment_id"):
             citations.append(comment["comment_id"])
+        speaker = (
+            "Customer" if reporter_id and comment.get("author_id") == reporter_id else "Support"
+        )
+        safe_comments.append(
+            {
+                "comment_id": comment.get("comment_id"),
+                "speaker": speaker,
+                "body": comment.get("body"),
+                "created_at": comment.get("created_at"),
+            }
+        )
+    safe_conversation = None
+    if conversation:
+        safe_conversation = {
+            "ticket_id": conversation.get("ticket_id"),
+            "comments": safe_comments,
+            "total_count": conversation.get("total_count"),
+        }
     for article in evidence.get("articles") or []:
         if article.get("article_id"):
             citations.append(article["article_id"])
@@ -631,13 +776,15 @@ def _safe_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
         "profile": profile,
         "tickets": ticket_rows,
         "ticket": ticket or None,
-        "conversation": conversation or None,
+        "conversation": safe_conversation,
         "latest_update": evidence.get("latest_update"),
         "articles": evidence.get("articles") or [],
         "irrelevant_article_ids": evidence.get("irrelevant_article_ids") or [],
         "search_status": evidence.get("search_status"),
-        "quality_flags": ticket.get("quality_flags") or [],
-        "limitations": ticket.get("limitations") or [],
+        "quality_limitation": bool(quality_flags),
+        "limitations": [
+            item for item in (ticket.get("limitations") or []) if item != "quality_flags_present"
+        ],
         "citation_ids": citation_ids,
         "reason": evidence.get("reason"),
     }
@@ -649,10 +796,7 @@ def _deterministic_answer(intent: str, evidence: dict[str, Any]) -> tuple[str, l
     if intent == "account":
         profile = evidence.get("profile") or {}
         if profile.get("account_name"):
-            return (
-                f"The selected organization is {profile['account_name']}.",
-                ["account_profile"],
-            )
+            return (_account_answer(profile), ["account_profile"])
     ticket = evidence.get("ticket") or {}
     if (
         intent == "ticket_status"
@@ -662,7 +806,10 @@ def _deterministic_answer(intent: str, evidence: dict[str, Any]) -> tuple[str, l
         latest = evidence.get("latest_update") or {}
         extra = ""
         if latest.get("summary"):
-            extra = f" Latest recorded update: {latest['summary']}."
+            summary = str(latest["summary"]).rstrip()
+            if summary and summary[-1] not in ".!?":
+                summary += "."
+            extra = f" Latest recorded update: {summary}"
         answer = (
             f"{ticket['ticket_id']} is {ticket.get('status')} in the current dataset snapshot. "
             f"Subject: {ticket.get('subject')}.{extra}"
@@ -680,26 +827,31 @@ def _deterministic_answer(intent: str, evidence: dict[str, Any]) -> tuple[str, l
             lines.append("No public comments are available for this ticket.")
         else:
             lines.append(f"There are {len(comments)} public comments:")
+            reporter_id = ticket.get("reporter_id")
             for comment in comments:
                 body = str(comment.get("body") or "").strip()
-                lines.append(f"- {body}")
+                speaker = (
+                    "Customer"
+                    if reporter_id and comment.get("author_id") == reporter_id
+                    else "Support"
+                )
+                lines.append(f"- {speaker}: {body}")
                 if comment.get("comment_id"):
                     source_ids.append(comment["comment_id"])
         return "\n".join(lines), source_ids
     if evidence.get("reason") == "search_inactive" and intent == "product_guidance":
-        answer = (
-            "Cortex Search is not active. I can look up an approved article by ID, "
-            "but I cannot search product guidance yet."
-        )
-        return answer, []
+        return SEARCH_UNAVAILABLE_MESSAGE, []
+    if evidence.get("reason") == "retrieval_failure" and intent == "product_guidance":
+        return RETRIEVAL_FAILURE_MESSAGE, []
+    if evidence.get("reason") == "unavailable_article":
+        return UNAVAILABLE_ARTICLE_MESSAGE, []
     return None
 
 
 def _fallback(evidence: dict[str, Any]) -> str:
     ticket = evidence.get("ticket") or {}
     if ticket.get("ticket_id") and ticket.get("available") is not False:
-        flags = ticket.get("quality_flags") or []
-        extra = " Quality flags are present on this record." if flags else ""
+        extra = f" {QUALITY_LIMITATION_NOTE}" if ticket.get("quality_flags") else ""
         return (
             f"{ticket['ticket_id']} is {ticket.get('status')} in the current dataset snapshot."
             f"{extra}"
@@ -708,17 +860,15 @@ def _fallback(evidence: dict[str, Any]) -> str:
         return _list_answer(evidence)
     profile = evidence.get("profile") or {}
     if profile.get("account_name"):
-        return f"The selected organization is {profile['account_name']}."
+        return _account_answer(profile)
     if evidence.get("reason") == "unsupported_guidance":
-        return (
-            "I found no approved article that addresses this question. "
-            "I cannot provide unsupported product guidance."
-        )
+        return INSUFFICIENT_KNOWLEDGE_MESSAGE
     if evidence.get("reason") == "search_inactive":
-        return (
-            "Cortex Search is not active. I can look up an approved article by ID, "
-            "but I cannot search product guidance yet."
-        )
+        return SEARCH_UNAVAILABLE_MESSAGE
+    if evidence.get("reason") == "retrieval_failure":
+        return RETRIEVAL_FAILURE_MESSAGE
+    if evidence.get("reason") == "unavailable_article":
+        return UNAVAILABLE_ARTICLE_MESSAGE
     return "I could not verify a reliable answer from the available records."
 
 
@@ -802,19 +952,53 @@ def _resolve_displayed_ticket(prompt: str, displayed: list[str]) -> str | None:
     return displayed[index - 1]
 
 
+def _requests_human_assistance(prompt: str, intent: str) -> bool:
+    if HUMAN_REQUEST_RE.search(prompt):
+        return True
+    if HISTORICAL_SUPPORT_RE.search(prompt) or CONVERSATION_RE.search(prompt):
+        return False
+    return intent == "escalation"
+
+
+def _account_answer(profile: dict[str, Any]) -> str:
+    lines = [f"The selected organization is {profile['account_name']}."]
+    details = []
+    for key, label in (
+        ("account_type", "Account type"),
+        ("industry", "Industry"),
+        ("country", "Country"),
+        ("region", "Region"),
+        ("status", "Status"),
+    ):
+        value = profile.get(key)
+        if value:
+            details.append(f"{label}: {value}")
+    if details:
+        lines.append(". ".join(details) + ".")
+    lines.append("This answer is for the currently selected customer session.")
+    return " ".join(lines)
+
+
+def _customer_safe_answer(answer: str, evidence: dict[str, Any]) -> str:
+    lowered = answer.lower()
+    if any(marker in lowered for marker in CUSTOMER_UNSAFE_MARKERS):
+        return _fallback(evidence)
+    return answer
+
+
 def _append_quality_limitations(evidence: dict[str, Any], answer: str) -> str:
     ticket = evidence.get("ticket") or {}
     flags = ticket.get("quality_flags") or []
     if not flags:
         return answer
-    note = (
-        "This ticket has quality flags: "
-        + ", ".join(flags)
-        + ". Conflicting or unreliable evidence is reported and not rewritten."
-    )
-    if "quality flag" in answer.lower():
-        return answer
-    return answer.rstrip() + " " + note
+    cleaned = answer
+    for flag in flags:
+        cleaned = cleaned.replace(str(flag), "").replace("  ", " ")
+    if QUALITY_LIMITATION_NOTE.lower() in cleaned.lower():
+        return cleaned
+    if "inconsistent" in cleaned.lower() and "snapshot" in cleaned.lower():
+        return cleaned
+    return cleaned.rstrip() + " " + QUALITY_LIMITATION_NOTE
 
 
 def _clean(value: Any) -> str | None:

@@ -1,6 +1,6 @@
 # Maple Cortex Search activation
 
-Status: activated for scoped development and verification, then suspended. The service remains billable while serving is resumed.
+Status: resumed for final POC verification, then suspended. The service remains billable while serving is resumed.
 
 ## Corpus
 
@@ -37,7 +37,7 @@ ORDER BY START_TIME DESC;
 
 ## Suspension and resume
 
-Verified after testing:
+Verified after final POC testing:
 
 ```sql
 USE DATABASE ENTERPRISE_SERVICING_DB;
@@ -46,7 +46,7 @@ ALTER CORTEX SEARCH SERVICE ENTERPRISE_KNOWLEDGE_SEARCH SUSPEND;
 DESCRIBE CORTEX SEARCH SERVICE ENTERPRISE_KNOWLEDGE_SEARCH;
 ```
 
-`INDEXING_STATE` and `SERVING_STATE` were both `SUSPENDED`.
+`INDEXING_STATE` and `SERVING_STATE` were both `SUSPENDED`. A later describe still showed both layers `SUSPENDED` and `SOURCE_DATA_NUM_ROWS = 56`.
 
 Resume for a later demonstration:
 
@@ -54,9 +54,14 @@ Resume for a later demonstration:
 USE DATABASE ENTERPRISE_SERVICING_DB;
 USE SCHEMA SEARCH;
 ALTER CORTEX SEARCH SERVICE ENTERPRISE_KNOWLEDGE_SEARCH RESUME;
+DESCRIBE CORTEX SEARCH SERVICE ENTERPRISE_KNOWLEDGE_SEARCH;
 ```
 
+Ready when both indexing and serving are `ACTIVE` and the source row count is 56. `ALTER ... RESUME` without `INDEXING` or `SERVING` resumes both layers. `OPERATE` is required.
+
 While the service is suspended, `search_product_guidance` returns unavailable. Direct lookup by approved article ID still works.
+
+The final verification resume used the existing service only. It did not create a new service or warehouse. The new RAG verification run recorded `ok=True` for 30 cases.
 
 ## Removal
 

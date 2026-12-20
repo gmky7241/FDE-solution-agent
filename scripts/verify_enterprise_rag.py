@@ -289,7 +289,9 @@ def main() -> None:
                 "What is the status of TKT-119?",
                 lambda result: (
                     "TKT-119" in str(result.get("answer") or "")
-                    and "quality flag" in str(result.get("answer") or "").lower()
+                    and "inconsistent" in str(result.get("answer") or "").lower()
+                    and "TEMPORAL_TRANSCRIPT" not in str(result.get("answer") or "")
+                    and "CROSS_TICKET_CITATION" not in str(result.get("answer") or "")
                     and "TKT-126" not in str(result.get("answer") or "")
                 ),
             ),

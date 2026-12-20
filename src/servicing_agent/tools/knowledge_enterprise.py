@@ -27,7 +27,23 @@ from servicing_agent.tools.enterprise import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, s
 
 UNAVAILABLE_ARTICLE = UnavailableRecord(record_type="knowledge_article")
 SEARCH_INACTIVE = UnavailableRecord(record_type="knowledge_search")
+SEARCH_ERROR = UnavailableRecord(record_type="knowledge_search_error")
 REJECTED_SESSION = SessionRejected()
+
+
+def _search_unavailable(exc: Exception) -> bool:
+    text = str(exc).lower()
+    return any(
+        marker in text
+        for marker in (
+            "suspend",
+            "not active",
+            "inactive",
+            "does not exist",
+            "not found",
+            "unknown search",
+        )
+    )
 
 
 def _page_bounds(page: int, page_size: int) -> tuple[int, int]:
@@ -133,8 +149,8 @@ def search_product_guidance(
             """,
             (ENTERPRISE_SEARCH_SERVICE_NAME, json.dumps(payload)),
         )
-    except Exception:  # noqa: BLE001
-        return SEARCH_INACTIVE
+    except Exception as exc:  # noqa: BLE001
+        return SEARCH_INACTIVE if _search_unavailable(exc) else SEARCH_ERROR
     if raw is None:
         return SEARCH_INACTIVE
     results = json.loads(raw) if isinstance(raw, str) else raw

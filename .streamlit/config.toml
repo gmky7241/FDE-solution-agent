@@ -1,0 +1,6 @@
+[client]
+toolbarMode = "viewer"
+showErrorDetails = "none"
+
+[theme]
+paddingTop = "1.5rem"
