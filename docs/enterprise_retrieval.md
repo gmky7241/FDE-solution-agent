@@ -30,7 +30,7 @@ Runtime uses `ENTERPRISE_SERVICING_APP_ROLE` on `ENTERPRISE_SERVICING_DB` with s
 | `get_knowledge_article` | One allowlisted public article |
 | `search_product_guidance` | Allowlisted Cortex Search results, or unavailable while Search is inactive |
 
-Unauthorized and nonexistent tickets return the same unavailable ticket result.
+Unauthorized and nonexistent tickets return the same unavailable ticket result. Restricted and nonexistent article IDs return the same unavailable article result.
 
 Ticket status is labeled `DATASET_SNAPSHOT`. The source does not provide historical status events. Optional `as_of` filters ticket and comment `created_at` values. It does not reconstruct status history.
 

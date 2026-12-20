@@ -96,7 +96,7 @@ if st.session_state.session_key != selected_key:
 
 preset = SESSIONS[selected_key]
 session = EnterpriseSession(account_id=preset["account_id"], user_id=preset["user_id"])
-identity.caption(f"{preset['organization']}")
+identity.caption(f"Simulated session · {preset['organization']} · {preset['user_id']}")
 
 typed_prompt = st.chat_input(
     "Ask about your account, tickets, conversations, or Maple product guidance",
@@ -172,20 +172,16 @@ if trace_panel.open:
                     {
                         "intent": row.get("intent"),
                         "action": row.get("action"),
-                        "reason": row.get("decision_reason"),
-                        "fallback": row.get("fallback"),
                         "latency_ms": row.get("latency_ms"),
-                        "routing_ms": row.get("routing_ms"),
                         "sql_ms": row.get("sql_ms"),
                         "search_ms": row.get("search_ms"),
                         "answer_ms": row.get("answer_ms"),
-                        "model_ms": row.get("model_ms"),
                         "model_calls": row.get("model_calls"),
                     }
                     for row in st.session_state.diagnostics
                 ],
                 hide_index=True,
-                alt="Per-turn routing, retrieval, search, and answer latency",
+                alt="Per-turn intent, action, and retrieval latency",
             )
             latest = st.session_state.diagnostics[-1]
             st.dataframe(

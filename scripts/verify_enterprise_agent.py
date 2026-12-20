@@ -227,7 +227,12 @@ def main() -> None:
             elif name == "live_no_tickets":
                 ok = "0 ticket" in answer
             elif name == "live_conflicting_evidence":
-                ok = "TKT-119" in answer and "quality flag" in answer.lower()
+                ok = (
+                    "TKT-119" in answer
+                    and "inconsistent" in answer.lower()
+                    and "TEMPORAL_TRANSCRIPT" not in answer
+                    and "CROSS_TICKET_CITATION" not in answer
+                )
             elif name == "live_unsupported_guidance":
                 lowered = answer.lower()
                 ok = "explain" in lowered or "no" in lowered or "cannot" in lowered

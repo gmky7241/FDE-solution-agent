@@ -20,11 +20,23 @@ def test_direct_lookup_rejects_unapproved_article(monkeypatch):
     assert result == UnavailableRecord(record_type="knowledge_article")
 
 
-def test_search_adapter_stays_inactive_without_service(monkeypatch):
+def test_search_adapter_reports_technical_failure_separately(monkeypatch):
     monkeypatch.setattr(knowledge_enterprise, "session_is_authorized", lambda *args, **kwargs: True)
 
     def boom(*args, **kwargs):
-        raise RuntimeError("search inactive")
+        raise RuntimeError("warehouse timeout")
+
+    monkeypatch.setattr(knowledge_enterprise, "fetch_value", boom)
+    session = EnterpriseSession(account_id="ACC-TEST", user_id="USER-TEST")
+    result = knowledge_enterprise.search_product_guidance(object(), session, "invoice recipient")
+    assert result == UnavailableRecord(record_type="knowledge_search_error")
+
+
+def test_search_adapter_reports_suspended_service_as_inactive(monkeypatch):
+    monkeypatch.setattr(knowledge_enterprise, "session_is_authorized", lambda *args, **kwargs: True)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("Search service ENTERPRISE_KNOWLEDGE_SEARCH is suspended")
 
     monkeypatch.setattr(knowledge_enterprise, "fetch_value", boom)
     session = EnterpriseSession(account_id="ACC-TEST", user_id="USER-TEST")
